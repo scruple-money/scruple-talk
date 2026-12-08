@@ -1,0 +1,32 @@
+{
+  "name": "@scruple-talk/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/newsreader": "^5.3.1",
+    "@fontsource-variable/noto-serif-display": "^5.3.1",
+    "@fontsource/instrument-serif": "^5.3.1",
+    "@scruple-talk/shared": "workspace:*",
+    "nostr-tools": "^2.26.1",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^31.0.1",
+    "vite": "^8.4.2"
+  }
+}

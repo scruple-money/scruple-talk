@@ -1,0 +1,36 @@
+{
+  "name": "scruple-talk",
+  "version": "0.1.0",
+  "description": "Exclusive NIP-42/NIP-70 Nostr relay and web forum gated by 5,000 grains of Scruple",
+  "private": true,
+  "license": "MIT",
+  "homepage": "https://github.com/scruple-money/scruple-talk#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/scruple-money/scruple-talk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/scruple-money/scruple-talk/issues"
+  },
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build:shared": "pnpm --filter @scruple-talk/shared build",
+    "build": "pnpm -r build",
+    "dev": "pnpm --parallel --filter @scruple-talk/server --filter @scruple-talk/client dev",
+    "dev:server": "pnpm --filter @scruple-talk/server dev",
+    "dev:client": "pnpm --filter @scruple-talk/client dev",
+    "start": "pnpm --filter @scruple-talk/server start",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,521 @@
+import { randomUUID } from 'node:crypto';
+import type { IncomingMessage, Server as HttpServer } from 'node:http';
+import type { Duplex } from 'node:stream';
+import { WebSocket, WebSocketServer, type RawData } from 'ws';
+import {
+  NOSTR_KINDS,
+  type NostrEvent,
+  type NostrFilter,
+  type WhitelistStore,
+} from '@scruple-talk/shared';
+import { matchesAnyFilter, validateFilter } from './filters.js';
+import { DEFAULT_RELAY_LIMITS, type RelayLimits } from './nip11.js';
+import {
+  DEFAULT_AUTH_WINDOW_SECONDS,
+  generateAuthChallenge,
+  isValidNostrEventShape,
+  verifyAuthEvent,
+  verifyEventSignature,
+} from './nip42.js';
+import { validateNip70Event } from './nip70.js';
+import type { SQLiteEventStore } from './store.js';
+
+export const MIN_EVENT_CREATED_AT = 1577836800; // 2020-01-01T00:00:00Z
+export const MAX_FUTURE_DRIFT_SECONDS = 900; // 15 minutes
+
+export const REQ_AUTH_REQUIRED_MESSAGE =
+  'auth-required: authenticate via NIP-42 to read from this relay';
+export const EVENT_AUTH_REQUIRED_MESSAGE =
+  'auth-required: authenticate via NIP-42 to publish';
+export const WHITELIST_REQUIRED_MESSAGE =
+  'restricted: pay 5,000 grains of Scruple to join the whitelist';
+
+export interface RelayConnectionState {
+  id: string;
+  ws: WebSocket;
+  challenge: string;
+  authedPubkeys: Set<string>;
+  subscriptions: Map<string, NostrFilter[]>;
+  connectedAt: number;
+  isAlive: boolean;
+}
+
+export interface NostrRelayOptions {
+  relayPublicUrl: string;
+  additionalAllowedRelayUrls?: readonly string[];
+  eventStore: SQLiteEventStore;
+  whitelistStore: WhitelistStore;
+  wsPaths?: readonly string[];
+  authWindowSeconds?: number;
+  maxConnections?: number;
+  pingIntervalMs?: number;
+  limits?: Partial<RelayLimits>;
+}
+
+function normalizeUpgradePath(rawUrl: string | undefined): string {
+  try {
+    const parsed = new URL(rawUrl ?? '/', 'http://localhost');
+    const trimmed = parsed.pathname.replace(/\/+$/, '');
+    return trimmed === '' ? '/' : trimmed;
+  } catch {
+    return '/';
+  }
+}
+
+function rawDataToUtf8(data: RawData): string {
+  if (typeof data === 'string') return data;
+  if (Buffer.isBuffer(data)) return data.toString('utf8');
+  if (Array.isArray(data)) return Buffer.concat(data).toString('utf8');
+  return Buffer.from(data).toString('utf8');
+}
+
+function rawDataByteLength(data: RawData): number {
+  if (typeof data === 'string') return Buffer.byteLength(data, 'utf8');
+  if (Buffer.isBuffer(data)) return data.byteLength;
+  if (Array.isArray(data)) return data.reduce((sum, buf) => sum + buf.byteLength, 0);
+  return data.byteLength;
+}
+
+/**
+ * Exclusive Paid Nostr Relay (`NIP-42` + `NIP-70` + `NIP-09` + `NIP-01`).
+ *
+ * - Attaches to an existing `node:http` server via `noServer: true` upgrade on `/` and `/ws`.
+ * - Sends `["AUTH", challenge]` immediately on WebSocket connect.
+ * - Strictly gates both `REQ` and `EVENT` behind NIP-42 authentication AND live SQLite whitelist checks.
+ * - Enforces mandatory NIP-70 `["-"]` protected tag and `event.pubkey === authedPubkey` on every published event.
+ * - Fans out live events ONLY to currently-authenticated AND currently-whitelisted subscribers.
+ */
+export class NostrRelay {
+  private readonly relayPublicUrl: string;
+  private readonly additionalAllowedRelayUrls: readonly string[];
+  private readonly eventStore: SQLiteEventStore;
+  private readonly whitelistStore: WhitelistStore;
+  private readonly wsPaths: Set<string>;
+  private readonly authWindowSeconds: number;
+  private readonly maxConnections: number;
+  private readonly limits: RelayLimits;
+  private readonly wss: WebSocketServer;
+  private readonly connections = new Map<string, RelayConnectionState>();
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private closed = false;
+
+  constructor(options: NostrRelayOptions) {
+    this.relayPublicUrl = options.relayPublicUrl;
+    this.additionalAllowedRelayUrls = options.additionalAllowedRelayUrls ?? [];
+    this.eventStore = options.eventStore;
+    this.whitelistStore = options.whitelistStore;
+    this.wsPaths = new Set(
+      (options.wsPaths ?? ['/', '/ws']).map((p) => {
+        const trimmed = p.replace(/\/+$/, '');
+        return trimmed === '' ? '/' : trimmed;
+      }),
+    );
+    this.authWindowSeconds = options.authWindowSeconds ?? DEFAULT_AUTH_WINDOW_SECONDS;
+    this.maxConnections = options.maxConnections ?? 1000;
+    this.limits = {
+      ...DEFAULT_RELAY_LIMITS,
+      ...options.limits,
+    };
+
+    this.wss = new WebSocketServer({
+      noServer: true,
+      maxPayload: this.limits.max_message_length,
+    });
+
+    const pingIntervalMs = options.pingIntervalMs ?? 30_000;
+    if (pingIntervalMs > 0) {
+      this.pingTimer = setInterval(() => {
+        this.runKeepalivePing();
+      }, pingIntervalMs);
+      this.pingTimer.unref();
+    }
+  }
+
+  get connectionCount(): number {
+    return this.connections.size;
+  }
+
+  /**
+   * Handle an HTTP `upgrade` event. Returns `true` if the path matched this relay
+   * (either upgraded or rejected with 503), or `false` if the upgrade path is unrelated.
+   */
+  handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean {
+    const pathname = normalizeUpgradePath(req.url);
+    if (!this.wsPaths.has(pathname)) {
+      return false;
+    }
+
+    if (this.closed || this.connections.size >= this.maxConnections) {
+      socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return true;
+    }
+
+    this.wss.handleUpgrade(req, socket, head, (ws) => {
+      this.onConnection(ws);
+    });
+    return true;
+  }
+
+  /**
+   * Convenience helper to attach this relay's `upgrade` handler to an `http.Server`.
+   */
+  attachToServer(server: HttpServer): void {
+    server.on('upgrade', (req, socket, head) => {
+      const handled = this.handleUpgrade(req, socket, head);
+      if (!handled) {
+        socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+      }
+    });
+  }
+
+  private onConnection(ws: WebSocket): void {
+    const conn: RelayConnectionState = {
+      id: randomUUID(),
+      ws,
+      challenge: generateAuthChallenge(),
+      authedPubkeys: new Set<string>(),
+      subscriptions: new Map<string, NostrFilter[]>(),
+      connectedAt: Date.now(),
+      isAlive: true,
+    };
+
+    this.connections.set(conn.id, conn);
+
+    ws.on('pong', () => {
+      conn.isAlive = true;
+    });
+
+    ws.on('message', (data: RawData) => {
+      conn.isAlive = true;
+      this.onMessage(conn, data);
+    });
+
+    ws.on('close', () => {
+      conn.subscriptions.clear();
+      this.connections.delete(conn.id);
+    });
+
+    ws.on('error', () => {
+      conn.subscriptions.clear();
+      this.connections.delete(conn.id);
+    });
+
+    // Immediately issue NIP-42 challenge upon WebSocket connection
+    this.sendJson(conn, ['AUTH', conn.challenge]);
+  }
+
+  private onMessage(conn: RelayConnectionState, data: RawData): void {
+    if (rawDataByteLength(data) > this.limits.max_message_length) {
+      this.sendJson(conn, ['NOTICE', 'error: message exceeds maximum length']);
+      return;
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawDataToUtf8(data));
+    } catch {
+      this.sendJson(conn, ['NOTICE', 'error: invalid message format']);
+      return;
+    }
+
+    if (!Array.isArray(parsed) || parsed.length < 2 || typeof parsed[0] !== 'string') {
+      this.sendJson(conn, ['NOTICE', 'error: invalid message format']);
+      return;
+    }
+
+    const verb = parsed[0];
+    switch (verb) {
+      case 'AUTH':
+        this.handleAuth(conn, parsed[1]);
+        break;
+      case 'REQ':
+        this.handleReq(conn, parsed.slice(1));
+        break;
+      case 'CLOSE':
+        this.handleClose(conn, parsed[1]);
+        break;
+      case 'EVENT':
+        this.handleEvent(conn, parsed[1]);
+        break;
+      default:
+        this.sendJson(conn, ['NOTICE', 'error: invalid message format']);
+        break;
+    }
+  }
+
+  private handleAuth(conn: RelayConnectionState, rawEvent: unknown): void {
+    const result = verifyAuthEvent(rawEvent, {
+      expectedChallenge: conn.challenge,
+      expectedRelayUrl: this.relayPublicUrl,
+      additionalAllowedRelayUrls: this.additionalAllowedRelayUrls,
+      authWindowSeconds: this.authWindowSeconds,
+    });
+
+    if (!result.ok) {
+      this.sendJson(conn, ['OK', result.eventId, false, result.reason]);
+      return;
+    }
+
+    conn.authedPubkeys.add(result.pubkey);
+    // Auth succeeds even if pubkey is not yet whitelisted so the client can
+    // distinguish unauthenticated vs authenticated-not-whitelisted and gain
+    // immediate access once payment lands in mempool without re-authenticating.
+    this.sendJson(conn, ['OK', result.eventId, true, '']);
+  }
+
+  private handleReq(conn: RelayConnectionState, args: unknown[]): void {
+    const subId = args[0];
+    if (
+      typeof subId !== 'string' ||
+      subId.length === 0 ||
+      subId.length > this.limits.max_subid_length
+    ) {
+      this.sendJson(conn, ['NOTICE', 'error: invalid subscription id']);
+      return;
+    }
+
+    const rawFilters = args.slice(1);
+    if (rawFilters.length === 0 || rawFilters.length > this.limits.max_filters) {
+      this.sendJson(conn, [
+        'CLOSED',
+        subId,
+        `invalid: REQ must include between 1 and ${this.limits.max_filters} filters`,
+      ]);
+      return;
+    }
+
+    // 1. Forced NIP-42 authentication gate
+    if (conn.authedPubkeys.size === 0) {
+      this.sendJson(conn, ['AUTH', conn.challenge]);
+      this.sendJson(conn, ['CLOSED', subId, REQ_AUTH_REQUIRED_MESSAGE]);
+      return;
+    }
+
+    // 2. Live SQLite whitelist gate
+    if (!this.whitelistStore.hasAnyWhitelisted(conn.authedPubkeys)) {
+      this.sendJson(conn, ['CLOSED', subId, WHITELIST_REQUIRED_MESSAGE]);
+      return;
+    }
+
+    // 3. Per-connection subscription limit (replacing existing subId is allowed)
+    if (
+      !conn.subscriptions.has(subId) &&
+      conn.subscriptions.size >= this.limits.max_subscriptions
+    ) {
+      this.sendJson(conn, [
+        'CLOSED',
+        subId,
+        `restricted: maximum ${this.limits.max_subscriptions} concurrent subscriptions reached`,
+      ]);
+      return;
+    }
+
+    // 4. Validate all filters
+    const validatedFilters: NostrFilter[] = [];
+    for (const rawFilter of rawFilters) {
+      const check = validateFilter(rawFilter, this.limits.max_limit);
+      if (!check.ok) {
+        this.sendJson(conn, ['CLOSED', subId, `invalid: ${check.error}`]);
+        return;
+      }
+      validatedFilters.push(check.filter);
+    }
+
+    // 5. Query stored events, stream EVENT frames, then EOSE
+    const storedEvents = this.eventStore.queryEvents(validatedFilters, this.limits.max_limit);
+    for (const ev of storedEvents) {
+      this.sendJson(conn, ['EVENT', subId, ev]);
+    }
+    this.sendJson(conn, ['EOSE', subId]);
+
+    // 6. Register active subscription for live fanout
+    conn.subscriptions.set(subId, validatedFilters);
+  }
+
+  private handleClose(conn: RelayConnectionState, subId: unknown): void {
+    if (typeof subId !== 'string' || subId.length === 0) {
+      this.sendJson(conn, ['NOTICE', 'error: invalid subscription id']);
+      return;
+    }
+    conn.subscriptions.delete(subId);
+  }
+
+  private handleEvent(conn: RelayConnectionState, rawEvent: unknown): void {
+    const candidateId =
+      rawEvent &&
+      typeof rawEvent === 'object' &&
+      typeof (rawEvent as { id?: unknown }).id === 'string'
+        ? (rawEvent as { id: string }).id
+        : '';
+
+    // 1. Structural & payload limits check
+    if (!isValidNostrEventShape(rawEvent)) {
+      this.sendJson(conn, ['OK', candidateId, false, 'invalid: malformed event']);
+      return;
+    }
+
+    if (rawEvent.kind === NOSTR_KINDS.AUTH) {
+      this.sendJson(conn, [
+        'OK',
+        rawEvent.id,
+        false,
+        'invalid: kind 22242 must be sent via AUTH',
+      ]);
+      return;
+    }
+
+    if (rawEvent.tags.length > this.limits.max_event_tags) {
+      this.sendJson(conn, [
+        'OK',
+        rawEvent.id,
+        false,
+        `invalid: event exceeds maximum ${this.limits.max_event_tags} tags`,
+      ]);
+      return;
+    }
+
+    if (Buffer.byteLength(rawEvent.content, 'utf8') > this.limits.max_content_length) {
+      this.sendJson(conn, [
+        'OK',
+        rawEvent.id,
+        false,
+        `invalid: event content exceeds maximum ${this.limits.max_content_length} bytes`,
+      ]);
+      return;
+    }
+
+    // 2. Forced NIP-42 authentication gate
+    if (conn.authedPubkeys.size === 0) {
+      this.sendJson(conn, ['AUTH', conn.challenge]);
+      this.sendJson(conn, ['OK', rawEvent.id, false, EVENT_AUTH_REQUIRED_MESSAGE]);
+      return;
+    }
+
+    // 3. Live SQLite whitelist gate
+    if (!this.whitelistStore.hasAnyWhitelisted(conn.authedPubkeys)) {
+      this.sendJson(conn, ['OK', rawEvent.id, false, WHITELIST_REQUIRED_MESSAGE]);
+      return;
+    }
+
+    // 4 & 5. Mandatory NIP-70 protected tag + author-only publishing gate
+    const nip70 = validateNip70Event(rawEvent, conn.authedPubkeys, (pk) =>
+      this.whitelistStore.isWhitelisted(pk),
+    );
+    if (!nip70.ok) {
+      this.sendJson(conn, ['OK', rawEvent.id, false, nip70.message]);
+      return;
+    }
+
+    // 6. Cryptographic ID & Schnorr signature verification + timestamp sanity
+    if (!verifyEventSignature(rawEvent)) {
+      this.sendJson(conn, ['OK', rawEvent.id, false, 'invalid: bad event id or signature']);
+      return;
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (
+      rawEvent.created_at > nowSec + MAX_FUTURE_DRIFT_SECONDS ||
+      rawEvent.created_at < MIN_EVENT_CREATED_AT
+    ) {
+      this.sendJson(conn, ['OK', rawEvent.id, false, 'invalid: created_at out of allowed range']);
+      return;
+    }
+
+    // 7. Persist (or handle ephemeral / duplicate / replaceable / addressable / NIP-09 deletion)
+    const storeResult = this.eventStore.saveEvent(rawEvent);
+    switch (storeResult.status) {
+      case 'deleted_tombstone':
+        this.sendJson(conn, ['OK', rawEvent.id, false, storeResult.reason]);
+        return;
+      case 'superseded':
+        this.sendJson(conn, ['OK', rawEvent.id, false, storeResult.reason]);
+        return;
+      case 'duplicate':
+        this.sendJson(conn, ['OK', rawEvent.id, true, 'duplicate: already have this event']);
+        return;
+      case 'ephemeral':
+        this.sendJson(conn, ['OK', rawEvent.id, true, '']);
+        this.broadcastEvent(rawEvent);
+        return;
+      case 'stored':
+        this.sendJson(conn, ['OK', rawEvent.id, true, '']);
+        this.broadcastEvent(rawEvent);
+        return;
+    }
+  }
+
+  /**
+   * Fan out an accepted event ONLY to currently-authenticated AND currently-whitelisted
+   * subscribers whose active subscription filters match the event.
+   */
+  private broadcastEvent(event: NostrEvent): void {
+    for (const conn of this.connections.values()) {
+      if (conn.ws.readyState !== WebSocket.OPEN) continue;
+      if (conn.authedPubkeys.size === 0 || conn.subscriptions.size === 0) continue;
+      if (!this.whitelistStore.hasAnyWhitelisted(conn.authedPubkeys)) continue;
+
+      for (const [subId, filters] of conn.subscriptions.entries()) {
+        if (matchesAnyFilter(event, filters)) {
+          this.sendJson(conn, ['EVENT', subId, event]);
+        }
+      }
+    }
+  }
+
+  private runKeepalivePing(): void {
+    for (const conn of this.connections.values()) {
+      if (conn.ws.readyState !== WebSocket.OPEN) {
+        conn.subscriptions.clear();
+        this.connections.delete(conn.id);
+        continue;
+      }
+      if (!conn.isAlive) {
+        conn.subscriptions.clear();
+        this.connections.delete(conn.id);
+        conn.ws.terminate();
+        continue;
+      }
+      conn.isAlive = false;
+      try {
+        conn.ws.ping();
+      } catch {
+        conn.subscriptions.clear();
+        this.connections.delete(conn.id);
+        conn.ws.terminate();
+      }
+    }
+  }
+
+  private sendJson(conn: RelayConnectionState, payload: unknown): void {
+    if (conn.ws.readyState === WebSocket.OPEN) {
+      conn.ws.send(JSON.stringify(payload));
+    }
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+
+    for (const conn of this.connections.values()) {
+      conn.subscriptions.clear();
+      if (
+        conn.ws.readyState === WebSocket.OPEN ||
+        conn.ws.readyState === WebSocket.CONNECTING
+      ) {
+        conn.ws.close(1001, 'Relay shutting down');
+      }
+    }
+    this.connections.clear();
+
+    await new Promise<void>((resolve) => {
+      this.wss.close(() => resolve());
+    });
+  }
+}

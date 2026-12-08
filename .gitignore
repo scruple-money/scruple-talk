@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+build/
+*.tsbuildinfo
+
+# Local data & SQLite
+data/
+*.db
+*.db*
+*.sqlite
+*.sqlite*
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Testing & coverage
+coverage/
+test-results/
+playwright-report/
+
+# Logs & OS
+*.log
+.DS_Store
