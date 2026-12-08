@@ -108,7 +108,63 @@ function buildAllowedRelayUrls(params: {
   return [...set];
 }
 
-function createStaticSpaHandler(clientDistDir: string): HttpHandler {
+const DEFAULT_PUBLIC_ORIGIN = 'https://talk.scruple.money';
+
+function normalizePublicOrigin(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const path = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin}${path}`;
+  } catch {
+    return null;
+  }
+}
+
+function firstHeaderValue(value: string | string[] | undefined): string {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (!raw) return '';
+  return raw.split(',')[0]?.trim() ?? '';
+}
+
+function resolveRequestPublicOrigin(
+  req: IncomingMessage,
+  configuredPublicUrl: string | null,
+  fallbackOrigin: string,
+): string {
+  if (configuredPublicUrl) {
+    return configuredPublicUrl;
+  }
+
+  const forwardedProto = firstHeaderValue(req.headers['x-forwarded-proto']).toLowerCase();
+  const proto = forwardedProto === 'https' || forwardedProto === 'http' ? forwardedProto : 'http';
+
+  const rawHost =
+    firstHeaderValue(req.headers['x-forwarded-host']) || firstHeaderValue(req.headers.host);
+  if (rawHost && /^[a-zA-Z0-9.\-:\[\]]+$/.test(rawHost)) {
+    const candidate = normalizePublicOrigin(`${proto}://${rawHost}`);
+    if (candidate) {
+      return candidate;
+    }
+  }
+
+  return fallbackOrigin;
+}
+
+function injectPublicOriginIntoHtml(html: string, publicOrigin: string): string {
+  return html
+    .replaceAll('__PUBLIC_URL__', publicOrigin)
+    .replaceAll(DEFAULT_PUBLIC_ORIGIN, publicOrigin)
+    .replaceAll('content="/og-image.png"', `content="${publicOrigin}/og-image.png"`);
+}
+
+function createStaticSpaHandler(
+  clientDistDir: string,
+  options: { publicUrl: string | null; fallbackOrigin: string },
+): HttpHandler {
   const distRoot = resolve(clientDistDir);
   const indexHtmlPath = resolve(distRoot, 'index.html');
 
@@ -183,7 +239,19 @@ function createStaticSpaHandler(clientDistDir: string): HttpHandler {
       ? 'public, max-age=31536000, immutable'
       : 'no-cache';
 
-    const body = await readFile(fileToServe);
+    let body: Buffer;
+    if (fileToServe === indexHtmlPath) {
+      const rawHtml = await readFile(fileToServe, 'utf8');
+      const publicOrigin = resolveRequestPublicOrigin(
+        req,
+        options.publicUrl,
+        options.fallbackOrigin,
+      );
+      body = Buffer.from(injectPublicOriginIntoHtml(rawHtml, publicOrigin), 'utf8');
+    } else {
+      body = await readFile(fileToServe);
+    }
+
     res.writeHead(200, {
       'Content-Type': contentType,
       'Content-Length': String(body.byteLength),
@@ -204,6 +272,7 @@ export interface ScrupleTalkServerOptions {
   port?: number;
   dbPath?: string;
   db?: DatabaseSync;
+  publicUrl?: string;
   relayPublicUrl?: string;
   additionalAllowedRelayUrls?: readonly string[];
   clientDistDir?: string;
@@ -292,6 +361,7 @@ export async function createScrupleTalkServer(
   const boundPort = addr.port;
   const displayHost = host === '0.0.0.0' || host === '::' ? 'localhost' : host;
   const httpUrl = `http://${displayHost}:${boundPort}`;
+  const configuredPublicUrl = normalizePublicOrigin(options.publicUrl ?? env.PUBLIC_URL);
 
   const envRelayPublicUrl = env.RELAY_PUBLIC_URL?.trim();
   const relayPublicUrl =
@@ -349,13 +419,16 @@ export async function createScrupleTalkServer(
       description: env.RELAY_DESCRIPTION?.trim() || undefined,
       pubkey: env.RELAY_PUBKEY?.trim() || undefined,
       contact: env.RELAY_CONTACT?.trim() || undefined,
-      paymentsUrl: env.PAYMENTS_URL?.trim() || `${httpUrl}/#pay`,
+      paymentsUrl: env.PAYMENTS_URL?.trim() || `${configuredPublicUrl ?? httpUrl}/#pay`,
       admissionFeeGrains: requiredGrains,
       ...options.relayOptions?.nip11,
     },
   });
 
-  const staticHandler = createStaticSpaHandler(clientDistDir);
+  const staticHandler = createStaticSpaHandler(clientDistDir, {
+    publicUrl: configuredPublicUrl,
+    fallbackOrigin: httpUrl,
+  });
 
   activeRequestHandler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     // (a) NIP-11 relay information document (`Accept: application/nostr+json` on / and /ws)

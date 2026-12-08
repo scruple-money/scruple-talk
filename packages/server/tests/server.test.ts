@@ -327,4 +327,98 @@ describe('Scruple Talk Unified Server End-to-End', () => {
     expect(status.whitelisted).toBe(true);
     expect(status.grantReason).toBe('seed');
   });
+
+  it('serves SEO, Open Graph, and Twitter Card meta tags with absolute URLs and serves og-image.png', async () => {
+    // 1. Auto-derived origin from Host + X-Forwarded-Proto when PUBLIC_URL is unset
+    server = await createScrupleTalkServer({
+      host: '127.0.0.1',
+      port: 0,
+      dbPath: ':memory:',
+      startPoller: false,
+      env: {
+        NODE_ENV: 'test',
+        SCRUPLE_PAYMENT_BACKEND: 'mock',
+      },
+    });
+
+    const defaultRes = await fetch(`${server.httpUrl}/`);
+    expect(defaultRes.status).toBe(200);
+    expect(defaultRes.headers.get('content-type')).toContain('text/html');
+    const defaultHtml = await defaultRes.text();
+    expect(defaultHtml).toContain('property="og:title"');
+    expect(defaultHtml).toContain('property="og:description"');
+    expect(defaultHtml).toContain('property="og:type" content="website"');
+    expect(defaultHtml).toContain('property="og:site_name" content="Scruple Talk"');
+    expect(defaultHtml).toContain('property="og:image:width" content="1200"');
+    expect(defaultHtml).toContain('property="og:image:height" content="630"');
+    expect(defaultHtml).toContain('name="twitter:card" content="summary_large_image"');
+    expect(defaultHtml).toContain(`property="og:url" content="${server.httpUrl}/"`);
+    expect(defaultHtml).toContain(`property="og:image" content="${server.httpUrl}/og-image.png"`);
+    expect(defaultHtml).toContain(`name="twitter:image" content="${server.httpUrl}/og-image.png"`);
+    expect(defaultHtml).toContain(`rel="canonical" href="${server.httpUrl}/"`);
+
+    // Behind reverse proxy headers (X-Forwarded-Proto + X-Forwarded-Host)
+    const proxiedRes = await fetch(`${server.httpUrl}/`, {
+      headers: {
+        'X-Forwarded-Proto': 'https',
+        'X-Forwarded-Host': 'forum.scruple.example',
+      },
+    });
+    expect(proxiedRes.status).toBe(200);
+    const proxiedHtml = await proxiedRes.text();
+    expect(proxiedHtml).toContain(
+      'property="og:image" content="https://forum.scruple.example/og-image.png"',
+    );
+    expect(proxiedHtml).toContain(
+      'name="twitter:image" content="https://forum.scruple.example/og-image.png"',
+    );
+    expect(proxiedHtml).toContain('rel="canonical" href="https://forum.scruple.example/"');
+
+    // Verify /og-image.png and /apple-touch-icon.png return 200 image/png with valid PNG signature
+    const ogImgRes = await fetch(`${server.httpUrl}/og-image.png`);
+    expect(ogImgRes.status).toBe(200);
+    expect(ogImgRes.headers.get('content-type')).toBe('image/png');
+    const ogBytes = new Uint8Array(await ogImgRes.arrayBuffer());
+    expect(ogBytes.byteLength).toBeGreaterThan(1000);
+    expect(Array.from(ogBytes.slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+
+    const appleIconRes = await fetch(`${server.httpUrl}/apple-touch-icon.png`);
+    expect(appleIconRes.status).toBe(200);
+    expect(appleIconRes.headers.get('content-type')).toBe('image/png');
+
+    await server.close();
+    server = null;
+
+    // 2. Explicit PUBLIC_URL env var takes precedence and strips trailing slash
+    server = await createScrupleTalkServer({
+      host: '127.0.0.1',
+      port: 0,
+      dbPath: ':memory:',
+      startPoller: false,
+      env: {
+        NODE_ENV: 'test',
+        SCRUPLE_PAYMENT_BACKEND: 'mock',
+        PUBLIC_URL: 'https://talk.scruple.money/',
+      },
+    });
+
+    const configuredRes = await fetch(`${server.httpUrl}/`, {
+      headers: {
+        'X-Forwarded-Proto': 'http',
+        'X-Forwarded-Host': 'ignored.internal',
+      },
+    });
+    expect(configuredRes.status).toBe(200);
+    const configuredHtml = await configuredRes.text();
+    expect(configuredHtml).toContain(
+      'property="og:image" content="https://talk.scruple.money/og-image.png"',
+    );
+    expect(configuredHtml).toContain(
+      'name="twitter:image" content="https://talk.scruple.money/og-image.png"',
+    );
+    expect(configuredHtml).toContain('property="og:url" content="https://talk.scruple.money/"');
+    expect(configuredHtml).toContain('rel="canonical" href="https://talk.scruple.money/"');
+    // Publisher URL to flagship scruple.money remains intact
+    expect(configuredHtml).toContain('"url": "https://scruple.money/"');
+  });
 });
