@@ -165,11 +165,12 @@ describe('Nostr Helpers & Forum Event Builders', () => {
   });
 
   it('enforces NIP-70 protected tags and builds NIP-42/7D/22/25/09 templates', () => {
-    expect(DEFAULT_FORUM_CATEGORIES).toHaveLength(6);
+    expect(DEFAULT_FORUM_CATEGORIES).toHaveLength(7);
     expect(DEFAULT_FORUM_CATEGORIES.map((c) => c.slug)).toEqual([
       'general-discussion',
       'technical-talk',
       'mining',
+      'mining-pools',
       'p2p-trading',
       'project-showcase',
       'off-topic',
@@ -178,6 +179,7 @@ describe('Nostr Helpers & Forum Event Builders', () => {
       'General Discussion',
       'Technical Talk',
       'Mining',
+      'Mining Pools',
       'P2P Trading',
       'Project Showcase',
       'Off Topic',

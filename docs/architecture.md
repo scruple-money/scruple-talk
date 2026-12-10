@@ -359,9 +359,10 @@ Exported as `DEFAULT_FORUM_CATEGORIES` in `@scruple-talk/shared` and served via 
 | `general-discussion` | General Discussion | 1 | Announcements, introductions, monetary discussion, and general Scruple conversation. |
 | `technical-talk` | Technical Talk | 2 | Protocol engineering, cryptography, full nodes, wallets, and Nostr integration. |
 | `mining` | Mining | 3 | RandomX proof-of-work, LWMA difficulty, hardware benchmarks, and solo or pool operations. |
-| `p2p-trading` | P2P Trading | 4 | Peer-to-peer offers, atomic swaps, liquidity coordination, and settlement practices. |
-| `project-showcase` | Project Showcase | 5 | Community tools, explorers, merchants, libraries, and software built on Scruple. |
-| `off-topic` | Off Topic | 6 | Everything else worth discussing among Scruple holders. |
+| `mining-pools` | Mining Pools | 4 | Pool operators, pool software, payouts, hashrate coordination, and mining pool discussion. |
+| `p2p-trading` | P2P Trading | 5 | Peer-to-peer offers, atomic swaps, liquidity coordination, and settlement practices. |
+| `project-showcase` | Project Showcase | 6 | Community tools, explorers, merchants, libraries, and software built on Scruple. |
+| `off-topic` | Off Topic | 7 | Everything else worth discussing among Scruple holders. |
 
 ### 4.2 Exact Event Kinds & Tag Schemas
 

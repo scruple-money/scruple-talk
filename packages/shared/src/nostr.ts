@@ -72,22 +72,28 @@ export const DEFAULT_FORUM_CATEGORIES: readonly ForumCategory[] = [
     order: 3,
   },
   {
+    slug: 'mining-pools',
+    name: 'Mining Pools',
+    description: 'Pool operators, pool software, payouts, hashrate coordination, and mining pool discussion.',
+    order: 4,
+  },
+  {
     slug: 'p2p-trading',
     name: 'P2P Trading',
     description: 'Peer-to-peer offers, atomic swaps, liquidity coordination, and settlement practices.',
-    order: 4,
+    order: 5,
   },
   {
     slug: 'project-showcase',
     name: 'Project Showcase',
     description: 'Community tools, explorers, merchants, libraries, and software built on Scruple.',
-    order: 5,
+    order: 6,
   },
   {
     slug: 'off-topic',
     name: 'Off Topic',
     description: 'Everything else worth discussing among Scruple holders.',
-    order: 6,
+    order: 7,
   },
 ];
 
