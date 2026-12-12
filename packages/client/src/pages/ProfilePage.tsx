@@ -244,7 +244,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   };
 
   return (
-    <div className="container page-section">
+    <div className="container page-section profile-page">
       <nav className="breadcrumb" aria-label="Breadcrumb">
         <a
           href="/"
@@ -262,7 +262,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
       {/* Profile Masthead */}
       <header className="profile-masthead panel-elevated">
         <div className="profile-identity">
-          <Avatar pubkey={pubkey} profile={profile} size={72} />
+          <Avatar pubkey={pubkey} profile={profile} size={108} />
           <div>
             <h1 className="profile-h1">{displayName}</h1>
             <div className="profile-handle">

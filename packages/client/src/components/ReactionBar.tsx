@@ -41,7 +41,7 @@ const PillAvatar: React.FC<{ pubkey: string; onNavigate: (path: string) => void 
         onNavigate(profilePath(pubkey));
       }}
     >
-      <Avatar pubkey={pubkey} profile={profile} size={16} />
+      <Avatar pubkey={pubkey} profile={profile} size={24} />
     </a>
   );
 };
