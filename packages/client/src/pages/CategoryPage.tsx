@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Avatar } from '../components/Avatar';
+import { AuthorName, ProfileLink } from '../components/AuthorName';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
 import { formatCount, formatRelativeTime } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
@@ -46,9 +47,18 @@ const TopicTableRow: React.FC<TopicTableRowProps> = ({ item, categoryName, onNav
       </td>
       <td>
         <div className="topic-author-cell">
-          <Avatar pubkey={item.topic.pubkey} profile={authorProfile} size={26} />
+          <ProfileLink
+            pubkey={item.topic.pubkey}
+            onNavigate={onNavigate}
+            className="avatar-link"
+            title={`View ${authorName}'s profile`}
+          >
+            <Avatar pubkey={item.topic.pubkey} profile={authorProfile} size={26} />
+          </ProfileLink>
           <div>
-            <div className="author-name">{authorName}</div>
+            <div className="author-name">
+              <AuthorName pubkey={item.topic.pubkey} profile={authorProfile} onNavigate={onNavigate} />
+            </div>
             {authorProfile?.nip05 && (
               <div className="author-sub" style={{ color: 'var(--olive)' }}>
                 ✓ {authorProfile.nip05}
@@ -64,7 +74,16 @@ const TopicTableRow: React.FC<TopicTableRowProps> = ({ item, categoryName, onNav
         <div className="mono tabular" style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
           {formatRelativeTime(item.lastActivityAt)}
         </div>
-        <div style={{ fontSize: '0.78rem', color: 'var(--ink-2)' }}>{lastAuthorName}</div>
+        <div style={{ fontSize: '0.78rem', color: 'var(--ink-2)' }}>
+          <ProfileLink
+            pubkey={item.lastAuthorPubkey}
+            onNavigate={onNavigate}
+            className="author-link"
+            title={`View ${lastAuthorName}'s profile`}
+          >
+            {lastAuthorName}
+          </ProfileLink>
+        </div>
       </td>
     </tr>
   );

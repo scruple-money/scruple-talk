@@ -8,6 +8,7 @@ import {
   type ParsedTopic,
 } from '@scruple-talk/shared';
 import { Avatar } from '../components/Avatar';
+import { AuthorName, ProfileLink } from '../components/AuthorName';
 import { ContentRenderer } from '../components/ContentRenderer';
 import { ImageLightbox } from '../components/ImageLightbox';
 import { PostComposer } from '../components/PostComposer';
@@ -50,6 +51,7 @@ interface PostCardProps {
   onDelete?: () => Promise<void>;
   onImageClick: (url: string, alt?: string) => void;
   onOpenTopic: (eventId: string) => void;
+  onNavigate: (path: string) => void;
 }
 
 const PostCard: React.FC<PostCardProps> = ({
@@ -70,6 +72,7 @@ const PostCard: React.FC<PostCardProps> = ({
   onDelete,
   onImageClick,
   onOpenTopic,
+  onNavigate,
 }) => {
   const profile = useProfile(pubkey);
   const parentProfile = useProfile(parentRef?.authorPubkey);
@@ -129,10 +132,19 @@ const PostCard: React.FC<PostCardProps> = ({
 
       <div className="post-header">
         <div className="post-author-info">
-          <Avatar pubkey={pubkey} profile={profile} size={isOp ? 38 : 32} />
+          <ProfileLink
+            pubkey={pubkey}
+            onNavigate={onNavigate}
+            className="avatar-link"
+            title={`View ${displayName}'s profile`}
+          >
+            <Avatar pubkey={pubkey} profile={profile} size={isOp ? 38 : 32} />
+          </ProfileLink>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-              <span className="post-author-name">{displayName}</span>
+              <span className="post-author-name">
+                <AuthorName pubkey={pubkey} profile={profile} onNavigate={onNavigate} />
+              </span>
               {isOp && <span className="badge badge-rust">OP</span>}
               {isOwnPost && <span className="badge badge-neutral">YOU</span>}
             </div>
@@ -173,6 +185,7 @@ const PostCard: React.FC<PostCardProps> = ({
           reactions={reactions}
           currentUserPubkey={currentUserPubkey}
           disabled={!currentUserPubkey}
+          onNavigate={onNavigate}
           onToggleReaction={onToggleReaction}
         />
 
@@ -431,6 +444,7 @@ export const TopicPage: React.FC<TopicPageProps> = ({ topicId, onNavigate, onOpe
           onDelete={() => deleteOwnEvent(reply.id, NOSTR_KINDS.FORUM_REPLY)}
           onImageClick={(url, alt) => setLightbox({ url, alt })}
           onOpenTopic={(id) => onNavigate(`/t/${id}`)}
+          onNavigate={onNavigate}
         />
         {children.map((child) => renderReplyNode(child, Math.min(depth + 1, 4)))}
       </div>
@@ -508,7 +522,14 @@ export const TopicPage: React.FC<TopicPageProps> = ({ topicId, onNavigate, onOpe
       <header className="thread-masthead">
         <h1 className="thread-h1">{topic.title}</h1>
         <ul className="middot-meta">
-          <li>STARTED BY {getDisplayName(topic.pubkey, topicAuthorProfile)}</li>
+          <li>
+            STARTED BY{' '}
+            <AuthorName
+              pubkey={topic.pubkey}
+              profile={topicAuthorProfile}
+              onNavigate={onNavigate}
+            />
+          </li>
           <li>
             {replies.length} {replies.length === 1 ? 'REPLY' : 'REPLIES'}
           </li>
@@ -546,6 +567,7 @@ export const TopicPage: React.FC<TopicPageProps> = ({ topicId, onNavigate, onOpe
         }}
         onImageClick={(url, alt) => setLightbox({ url, alt })}
         onOpenTopic={(id) => onNavigate(`/t/${id}`)}
+        onNavigate={onNavigate}
       />
 
       {/* Replies Stream Header */}

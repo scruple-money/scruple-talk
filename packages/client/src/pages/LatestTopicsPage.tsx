@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Avatar } from '../components/Avatar';
+import { AuthorName, ProfileLink } from '../components/AuthorName';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
 import { formatCount, formatRelativeTime } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
@@ -21,6 +22,8 @@ const LatestRow: React.FC<{
 }> = ({ item, categoryName, onNavigate }) => {
   const authorProfile = useProfile(item.topic.pubkey);
   const lastProfile = useProfile(item.lastAuthorPubkey);
+  const authorName = getDisplayName(item.topic.pubkey, authorProfile);
+  const lastAuthorName = getDisplayName(item.lastAuthorPubkey, lastProfile);
 
   return (
     <tr className="topic-row" onClick={() => onNavigate(`/t/${item.topic.id}`)}>
@@ -42,8 +45,17 @@ const LatestRow: React.FC<{
       </td>
       <td>
         <div className="topic-author-cell">
-          <Avatar pubkey={item.topic.pubkey} profile={authorProfile} size={24} />
-          <span className="author-name">{getDisplayName(item.topic.pubkey, authorProfile)}</span>
+          <ProfileLink
+            pubkey={item.topic.pubkey}
+            onNavigate={onNavigate}
+            className="avatar-link"
+            title={`View ${authorName}'s profile`}
+          >
+            <Avatar pubkey={item.topic.pubkey} profile={authorProfile} size={24} />
+          </ProfileLink>
+          <span className="author-name">
+            <AuthorName pubkey={item.topic.pubkey} profile={authorProfile} onNavigate={onNavigate} />
+          </span>
         </div>
       </td>
       <td className="num mono tabular">{formatCount(item.replyCount)}</td>
@@ -52,7 +64,14 @@ const LatestRow: React.FC<{
           {formatRelativeTime(item.lastActivityAt)}
         </div>
         <div style={{ fontSize: '0.78rem', color: 'var(--ink-2)' }}>
-          {getDisplayName(item.lastAuthorPubkey, lastProfile)}
+          <ProfileLink
+            pubkey={item.lastAuthorPubkey}
+            onNavigate={onNavigate}
+            className="author-link"
+            title={`View ${lastAuthorName}'s profile`}
+          >
+            {lastAuthorName}
+          </ProfileLink>
         </div>
       </td>
     </tr>

@@ -7,6 +7,7 @@ import { CategoryPage } from './pages/CategoryPage';
 import { ForumIndexPage } from './pages/ForumIndexPage';
 import { LatestTopicsPage } from './pages/LatestTopicsPage';
 import { PaywallPage } from './pages/PaywallPage';
+import { ProfilePage } from './pages/ProfilePage';
 import { TopicPage } from './pages/TopicPage';
 import { AuthProvider } from './state/AuthContext';
 import { ConfigProvider } from './state/ConfigContext';
@@ -18,7 +19,8 @@ type RouteMatch =
   | { view: 'latest' }
   | { view: 'access' }
   | { view: 'category'; slug: string }
-  | { view: 'topic'; topicId: string };
+  | { view: 'topic'; topicId: string }
+  | { view: 'profile'; pubkeyParam: string };
 
 function readCurrentPath(): string {
   if (typeof window === 'undefined') return '/';
@@ -42,6 +44,11 @@ function matchRoute(path: string): RouteMatch {
   const topicMatch = clean.match(/^\/(?:t|topic)\/([^/]+)$/);
   if (topicMatch) {
     return { view: 'topic', topicId: decodeURIComponent(topicMatch[1]) };
+  }
+
+  const profileMatch = clean.match(/^\/(?:u|p|people)\/([^/]+)$/);
+  if (profileMatch) {
+    return { view: 'profile', pubkeyParam: decodeURIComponent(profileMatch[1]) };
   }
 
   return { view: 'index' };
@@ -111,6 +118,14 @@ const AppShell: React.FC = () => {
         {route.view === 'topic' && (
           <TopicPage
             topicId={route.topicId}
+            onNavigate={navigate}
+            onOpenAuth={() => setAuthModalOpen(true)}
+          />
+        )}
+
+        {route.view === 'profile' && (
+          <ProfilePage
+            pubkeyParam={route.pubkeyParam}
             onNavigate={navigate}
             onOpenAuth={() => setAuthModalOpen(true)}
           />

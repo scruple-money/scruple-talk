@@ -1,5 +1,6 @@
 import React from 'react';
 import { Avatar } from '../components/Avatar';
+import { ProfileLink } from '../components/AuthorName';
 import { formatCount, formatRelativeTime } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
 import { useAuth } from '../state/AuthContext';
@@ -12,15 +13,21 @@ interface ForumIndexPageProps {
   onOpenNewTopic: (categorySlug?: string) => void;
 }
 
-const LatestAuthorMini: React.FC<{ pubkey: string; activityAt: number }> = ({
-  pubkey,
-  activityAt,
-}) => {
+const LatestAuthorMini: React.FC<{
+  pubkey: string;
+  activityAt: number;
+  onNavigate: (path: string) => void;
+}> = ({ pubkey, activityAt, onNavigate }) => {
   const profile = useProfile(pubkey);
+  const name = getDisplayName(pubkey, profile);
   return (
     <div className="cat-latest-meta">
-      <Avatar pubkey={pubkey} profile={profile} size={18} />
-      <span>{getDisplayName(pubkey, profile)}</span>
+      <ProfileLink pubkey={pubkey} onNavigate={onNavigate} className="avatar-link" title={`View ${name}'s profile`}>
+        <Avatar pubkey={pubkey} profile={profile} size={18} />
+      </ProfileLink>
+      <ProfileLink pubkey={pubkey} onNavigate={onNavigate} className="author-link" title={`View ${name}'s profile`}>
+        {name}
+      </ProfileLink>
       <span>·</span>
       <span>{formatRelativeTime(activityAt)}</span>
     </div>
@@ -75,7 +82,11 @@ const CategoryRow: React.FC<{
             >
               {latestTopic.title}
             </a>
-            <LatestAuthorMini pubkey={latestAuthorPubkey} activityAt={latestActivityAt} />
+            <LatestAuthorMini
+              pubkey={latestAuthorPubkey}
+              activityAt={latestActivityAt}
+              onNavigate={onNavigate}
+            />
           </div>
         ) : (
           <span className="mono-micro muted">NO TOPICS FILED YET</span>

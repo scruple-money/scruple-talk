@@ -39,7 +39,10 @@ interface ForumContextValue {
   topics: ParsedTopic[];
   topicsById: ReadonlyMap<string, ParsedTopic>;
   repliesByTopicId: ReadonlyMap<string, ParsedReply[]>;
+  repliesById: ReadonlyMap<string, ParsedReply>;
   reactionsByTargetId: ReadonlyMap<string, ParsedReaction[]>;
+  reactionsByAuthorPubkey: ReadonlyMap<string, ParsedReaction[]>;
+  postCountByAuthor: ReadonlyMap<string, number>;
   deletedEventIds: ReadonlySet<string>;
   categorySummaries: CategorySummary[];
   indexLoading: boolean;
@@ -77,6 +80,20 @@ export function isEventDeletedByAuthor(
   authorPubkey: string,
 ): boolean {
   return deletedByTarget.get(eventId)?.has(authorPubkey) === true;
+}
+
+/**
+ * Counts forum posts (topics + replies) authored by each pubkey.
+ * Both inputs must already exclude NIP-09 deleted events.
+ */
+export function buildPostCountByAuthor(
+  topics: Iterable<ParsedTopic>,
+  replies: Iterable<ParsedReply>,
+): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const t of topics) map.set(t.pubkey, (map.get(t.pubkey) ?? 0) + 1);
+  for (const r of replies) map.set(r.pubkey, (map.get(r.pubkey) ?? 0) + 1);
+  return map;
 }
 
 const ForumContext = createContext<ForumContextValue | null>(null);
@@ -241,6 +258,29 @@ export const ForumProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return map;
   }, [reactionsMap, deletedByTarget]);
 
+  const activeRepliesById = useMemo(() => {
+    const map = new Map<string, ParsedReply>();
+    for (const reply of repliesMap.values()) {
+      if (isEventDeletedByAuthor(deletedByTarget, reply.id, reply.pubkey)) continue;
+      map.set(reply.id, reply);
+    }
+    return map;
+  }, [repliesMap, deletedByTarget]);
+
+  const reactionsByAuthorPubkey = useMemo(() => {
+    const map = new Map<string, ParsedReaction[]>();
+    for (const r of reactionsMap.values()) {
+      if (isEventDeletedByAuthor(deletedByTarget, r.id, r.pubkey)) continue;
+      const list = map.get(r.pubkey) ?? [];
+      list.push(r);
+      map.set(r.pubkey, list);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+    }
+    return map;
+  }, [reactionsMap, deletedByTarget]);
+
   const activeTopicsById = useMemo(() => {
     const map = new Map<string, ParsedTopic>();
     for (const t of topicsMap.values()) {
@@ -256,6 +296,11 @@ export const ForumProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     list.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
     return list;
   }, [activeTopicsById]);
+
+  const postCountByAuthor = useMemo(
+    () => buildPostCountByAuthor(activeTopicsById.values(), activeRepliesById.values()),
+    [activeTopicsById, activeRepliesById],
+  );
 
   const deletedEventIds = useMemo(() => {
     const set = new Set<string>();
@@ -420,7 +465,10 @@ export const ForumProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         topics,
         topicsById: activeTopicsById,
         repliesByTopicId,
+        repliesById: activeRepliesById,
         reactionsByTargetId,
+        reactionsByAuthorPubkey,
+        postCountByAuthor,
         deletedEventIds,
         categorySummaries,
         indexLoading,

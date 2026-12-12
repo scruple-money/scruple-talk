@@ -33,7 +33,10 @@ import {
   validateBunkerUriFormat,
   type NostrSigner,
 } from '../src/lib/signer';
-import { isEventDeletedByAuthor } from '../src/state/ForumContext';
+import { isEventDeletedByAuthor, buildPostCountByAuthor } from '../src/state/ForumContext';
+import { ReactionBar } from '../src/components/ReactionBar';
+import { profilePath } from '../src/components/AuthorName';
+import type { ParsedReaction, ParsedReply, ParsedTopic } from '@scruple-talk/shared';
 
 function createLocalTestSigner(): { signer: NostrSigner; pubkey: string; npub: string } {
   const sk = generateSecretKey();
@@ -403,5 +406,106 @@ describe('NIP-07 & NIP-46 signer wrappers and mandatory NIP-70 protected event c
     expect(isEventDeletedByAuthor(deletedByTarget, aliceTopicId, alice)).toBe(false);
     expect(isEventDeletedByAuthor(deletedByTarget, aliceReplyId, alice)).toBe(true);
     expect(isEventDeletedByAuthor(deletedByTarget, '3'.repeat(64), alice)).toBe(false);
+  });
+});
+
+function makeParsedReaction(id: string, pubkey: string, emoji: string, targetId = 'f'.repeat(64)): ParsedReaction {
+  return {
+    id,
+    pubkey,
+    createdAt: 1_750_000_000,
+    targetId,
+    topicId: null,
+    emoji,
+    event: {
+      id,
+      pubkey,
+      created_at: 1_750_000_000,
+      kind: NOSTR_KINDS.REACTION,
+      tags: [['e', targetId], ['k', '11']],
+      content: emoji,
+      sig: '0'.repeat(128),
+    },
+  };
+}
+
+describe('Reaction pills with reactor avatars & profile routes', () => {
+  const noop = () => {};
+
+  it('renders one overlapping avatar per unique reactor inside each emoji pill', () => {
+    const alice = 'a'.repeat(64);
+    const bob = 'b'.repeat(64);
+    const carol = 'c'.repeat(64);
+    const dave = 'd'.repeat(64);
+    const erin = 'e'.repeat(64);
+
+    const reactions = [
+      makeParsedReaction('1'.repeat(64), alice, '🔥'),
+      makeParsedReaction('2'.repeat(64), bob, '🔥'),
+      makeParsedReaction('3'.repeat(64), carol, '🔥'),
+      makeParsedReaction('4'.repeat(64), dave, '❤'),
+      makeParsedReaction('5'.repeat(64), erin, '❤'),
+    ];
+
+    const html = renderToStaticMarkup(
+      React.createElement(ReactionBar, {
+        reactions,
+        currentUserPubkey: null,
+        onNavigate: noop,
+        onToggleReaction: async () => {},
+      }),
+    );
+
+    // 3 avatars in the fire pill + 2 in the heart pill
+    expect((html.match(/reaction-avatar-link/g) ?? []).length).toBe(5);
+    expect(html).toContain('>🔥</span><span>3</span>');
+    expect(html).toContain('>❤</span><span>2</span>');
+    // Every avatar links to that reactor's profile page
+    expect((html.match(/href="\/u\/[0-9a-f]{64}"/g) ?? []).length).toBe(5);
+  });
+
+  it('collapses to +N when more than three users reacted with the same emoji and dedupes repeat reactors', () => {
+    const pubkeys = ['a', 'b', 'c', 'd', 'e'].map((c) => c.repeat(64));
+    const reactions = pubkeys.map((pk, i) =>
+      makeParsedReaction(`${i + 1}`.padStart(64, '0'), pk, '👍'),
+    );
+    // Same user reacting twice with the same emoji must count once
+    reactions.push(makeParsedReaction('f'.repeat(64), pubkeys[0], '👍'));
+
+    const html = renderToStaticMarkup(
+      React.createElement(ReactionBar, {
+        reactions,
+        currentUserPubkey: null,
+        onNavigate: noop,
+        onToggleReaction: async () => {},
+      }),
+    );
+
+    expect((html.match(/reaction-avatar-link/g) ?? []).length).toBe(3);
+    expect(html).toContain('+2');
+    expect(html).toContain('>👍</span><span>5</span>');
+  });
+
+  it('exposes the /u/<pubkey> profile route path', () => {
+    const pk = 'a'.repeat(64);
+    expect(profilePath(pk)).toBe(`/u/${pk}`);
+  });
+
+  it('counts topics + replies per author for post-count badges', () => {
+    const alice = 'a'.repeat(64);
+    const bob = 'b'.repeat(64);
+    const topic = (id: string, pubkey: string) =>
+      ({ id, pubkey, createdAt: 1, title: 't', categorySlug: 'c', content: '', event: {} }) as unknown as ParsedTopic;
+    const reply = (id: string, pubkey: string) =>
+      ({ id, pubkey, createdAt: 1, topicId: 'x', content: '', event: {} }) as unknown as ParsedReply;
+
+    const counts = buildPostCountByAuthor(
+      [topic('1', alice), topic('2', alice), topic('3', bob)],
+      [reply('4', alice), reply('5', bob), reply('6', bob)],
+    );
+
+    expect(counts.get(alice)).toBe(3); // 2 topics + 1 reply
+    expect(counts.get(bob)).toBe(3); // 1 topic + 2 replies
+    expect(counts.size).toBe(2);
   });
 });
