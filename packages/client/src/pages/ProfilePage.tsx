@@ -12,6 +12,7 @@ import {
 } from '@scruple-talk/shared';
 import { Avatar } from '../components/Avatar';
 import { AuthorName } from '../components/AuthorName';
+import { ProfileAbout } from '../components/ProfileAbout';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
 import { ChainIcon, TraderBadge, TraderStatsStrip } from '../components/TraderBadge';
 import { formatRailLabel } from '../components/TradeOrderModal';
@@ -448,7 +449,9 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                   <TraderBadge pubkey={pubkey} stats={traderStats} />
                 </div>
               )}
-            {profile?.about && <p className="profile-about">{profile.about}</p>}
+            {profile?.about && (
+              <ProfileAbout about={profile.about} resetKey={pubkey} onNavigate={onNavigate} />
+            )}
           </div>
         </div>
         <div className="profile-masthead-aside">
