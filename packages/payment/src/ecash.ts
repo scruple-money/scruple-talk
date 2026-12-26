@@ -16,9 +16,8 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-export const DEFAULT_MAINNET_MINT_URL = 'https://mint.scruple.money';
-export const DEFAULT_TESTNET_MINT_URL = 'https://testmint.scruple.money';
-export const DEFAULT_ACCEPTED_ECASH_NETWORKS: readonly ScrupleNetwork[] = ['mainnet', 'testnet'];
+export const DEFAULT_MAINNET_MINT_URL = 'https://scruple.grownostr.org';
+export const DEFAULT_ACCEPTED_ECASH_NETWORKS: readonly ScrupleNetwork[] = ['mainnet'];
 
 export interface TrustedEcashMint {
   network: ScrupleNetwork;
@@ -245,10 +244,21 @@ function classifyCliError(err: unknown): EcashRedemptionError {
   );
 }
 
+function isTestnetMintUrl(rawUrl: string): boolean {
+  const lower = rawUrl.trim().toLowerCase();
+  if (!lower) return false;
+  try {
+    const host = new URL(lower).hostname;
+    return host.includes('testmint') || host.includes('testnet');
+  } catch {
+    return lower.includes('testmint') || lower.includes('testnet');
+  }
+}
+
 /**
  * Production SIP-0002 eCash redeemer backed by `scruple-cash` CLI.
- * Supports redeeming tokens from BOTH **mainnet** and **testnet** (and optionally devnet)
- * trusted mint federations via mandatory STARK swap-on-receipt into per-network wallets.
+ * Accepts **mainnet** (and optionally devnet in local development) trusted mint
+ * federations via mandatory STARK swap-on-receipt. Testnet eCash tokens are rejected.
  */
 export class CliEcashRedeemer implements EcashRedeemer {
   readonly mode = 'cli' as const;
@@ -269,9 +279,10 @@ export class CliEcashRedeemer implements EcashRedeemer {
   private readonly networkMutexes = new Map<ScrupleNetwork, Promise<void>>();
 
   constructor(options: CliEcashRedeemerOptions = {}) {
+    const filteredNetworks = (options.acceptedNetworks ?? []).filter((n) => n !== 'testnet');
     this.acceptedNetworks =
-      options.acceptedNetworks && options.acceptedNetworks.length > 0
-        ? Array.from(new Set(options.acceptedNetworks))
+      filteredNetworks.length > 0
+        ? Array.from(new Set(filteredNetworks))
         : [...DEFAULT_ACCEPTED_ECASH_NETWORKS];
 
     this.allowLocalMints = Boolean(options.allowLocalMints);
@@ -286,7 +297,8 @@ export class CliEcashRedeemer implements EcashRedeemer {
     this.infoCacheTtlMs = options.infoCacheTtlMs ?? 5 * 60_000;
 
     this.mints = (options.mints ?? [])
-      .map((m) => {
+      .map((m): TrustedEcashMint | null => {
+        if (m.network === 'testnet') return null;
         const cleanUrl = isAllowedMintUrl(m.url, this.allowLocalMints);
         if (!cleanUrl) return null;
         return {
@@ -463,6 +475,13 @@ export class CliEcashRedeemer implements EcashRedeemer {
     }
 
     const token = validated.token;
+    if (isTestnetMintUrl(token.gatewayUrl)) {
+      throw new EcashRedemptionError(
+        'unsupported_ecash_network',
+        'Testnet eCash tokens are not accepted for admission; please use mainnet Scruple eCash.',
+        400,
+      );
+    }
     const grossGrains = Number(token.totalAmountGrains);
     if (grossGrains < requiredGrains) {
       throw new EcashRedemptionError(
@@ -543,24 +562,20 @@ export class MockEcashRedeemer implements EcashRedeemer {
   private readonly spentNullifiers = new Set<string>();
 
   constructor(options: MockEcashRedeemerOptions = {}) {
+    const filteredNetworks = (options.acceptedNetworks ?? []).filter((n) => n !== 'testnet');
     this.acceptedNetworks =
-      options.acceptedNetworks && options.acceptedNetworks.length > 0
-        ? Array.from(new Set(options.acceptedNetworks))
+      filteredNetworks.length > 0
+        ? Array.from(new Set(filteredNetworks))
         : [...DEFAULT_ACCEPTED_ECASH_NETWORKS];
     this.swapFeeGrains = Math.max(0, options.swapFeeGrains ?? 1);
     this.mints =
       options.mints && options.mints.length > 0
-        ? [...options.mints]
+        ? options.mints.filter((m) => m.network !== 'testnet')
         : [
             {
               network: 'mainnet',
               url: DEFAULT_MAINNET_MINT_URL,
               federationId: '1'.repeat(64),
-            },
-            {
-              network: 'testnet',
-              url: DEFAULT_TESTNET_MINT_URL,
-              federationId: 'b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f',
             },
           ];
   }
@@ -595,6 +610,13 @@ export class MockEcashRedeemer implements EcashRedeemer {
     }
 
     const token = validated.token;
+    if (isTestnetMintUrl(token.gatewayUrl)) {
+      throw new EcashRedemptionError(
+        'unsupported_ecash_network',
+        'Testnet eCash tokens are not accepted for admission; please use mainnet Scruple eCash.',
+        400,
+      );
+    }
     const grossGrains = Number(token.totalAmountGrains);
     if (grossGrains < requiredGrains) {
       throw new EcashRedemptionError(
@@ -687,7 +709,7 @@ export function createEcashRedeemerFromEnv(
   const nodeEnv = (env.NODE_ENV ?? 'development').trim().toLowerCase();
   const explicitNetworks = parseCommaList(env.ECASH_ACCEPTED_NETWORKS)
     .map((n) => normalizeNetwork(n))
-    .filter((n): n is ScrupleNetwork => n !== null);
+    .filter((n): n is ScrupleNetwork => n !== null && n !== 'testnet');
   const acceptedNetworks: ScrupleNetwork[] =
     explicitNetworks.length > 0
       ? Array.from(new Set(explicitNetworks))
@@ -741,16 +763,6 @@ export function createEcashRedeemerFromEnv(
       ),
     );
   }
-  if (acceptedNetworks.includes('testnet')) {
-    mints.push(
-      ...buildMintsForNetwork(
-        'testnet',
-        env.ECASH_TESTNET_MINT_URLS,
-        env.ECASH_TESTNET_FEDERATION_IDS,
-        DEFAULT_TESTNET_MINT_URL,
-      ),
-    );
-  }
   if (acceptedNetworks.includes('devnet')) {
     mints.push(
       ...buildMintsForNetwork(
@@ -772,12 +784,7 @@ export function createEcashRedeemerFromEnv(
     const mockMints = mints.map((m) => ({
       ...m,
       federationId:
-        m.federationId ??
-        (m.network === 'testnet'
-          ? 'b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f'
-          : m.network === 'mainnet'
-            ? '1'.repeat(64)
-            : '2'.repeat(64)),
+        m.federationId ?? (m.network === 'mainnet' ? '1'.repeat(64) : '2'.repeat(64)),
     }));
     return new MockEcashRedeemer({ acceptedNetworks, mints: mockMints });
   }
@@ -789,12 +796,10 @@ export function createEcashRedeemerFromEnv(
     scrupleCashBin: env.ECASH_SCRUPLE_CASH_BIN,
     walletDirs: {
       mainnet: env.ECASH_MAINNET_WALLET_DIR,
-      testnet: env.ECASH_TESTNET_WALLET_DIR,
       devnet: env.ECASH_DEVNET_WALLET_DIR,
     },
     passphrases: {
       mainnet: env.ECASH_MAINNET_PASSPHRASE ?? sharedPassphrase,
-      testnet: env.ECASH_TESTNET_PASSPHRASE ?? sharedPassphrase,
       devnet: env.ECASH_DEVNET_PASSPHRASE ?? sharedPassphrase,
     },
     allowLocalMints,

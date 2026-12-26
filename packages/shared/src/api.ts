@@ -29,7 +29,7 @@ export interface AppConfigResponse {
   blossomUrl: string;
   /** Maximum accepted Blossom upload size in bytes (0 when disabled). */
   blossomUploadMaxBytes: number;
-  /** SIP-0002 Scruple eCash admission configuration (testnet & mainnet). */
+  /** SIP-0002 Scruple eCash admission configuration (mainnet). */
   ecash?: EcashConfigDTO;
 }
 

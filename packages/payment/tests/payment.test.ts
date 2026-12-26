@@ -1093,12 +1093,12 @@ describe('@scruple-talk/payment', () => {
       });
     }
 
-    it('accepts both testnet and mainnet eCash tokens via POST /api/pay/ecash and rejects replays, underpayments, untrusted mints, and already-whitelisted keys', async () => {
+    it('accepts mainnet eCash tokens via POST /api/pay/ecash and rejects testnet, replays, underpayments, untrusted mints, and already-whitelisted keys', async () => {
       const db = openMemDb();
       const ecashRedeemer = new MockEcashRedeemer({
         acceptedNetworks: ['mainnet', 'testnet'],
         mints: [
-          { network: 'mainnet', url: 'https://mint.scruple.money', federationId: MAINNET_FED },
+          { network: 'mainnet', url: 'https://scruple.grownostr.org', federationId: MAINNET_FED },
           { network: 'testnet', url: 'https://testmint.scruple.money', federationId: TESTNET_FED },
         ],
       });
@@ -1113,55 +1113,53 @@ describe('@scruple-talk/payment', () => {
       });
       cleanups.push(srv.close);
 
-      // 1. /api/config advertises eCash for both mainnet and testnet
+      // 1. /api/config advertises mainnet-only eCash (testnet stripped)
       const cfg = (await (await fetch(`${srv.url}/api/config`)).json()) as AppConfigResponse;
       expect(cfg.ecash?.enabled).toBe(true);
-      expect(cfg.ecash?.acceptedNetworks).toEqual(['mainnet', 'testnet']);
-      expect(cfg.ecash?.mints).toHaveLength(2);
+      expect(cfg.ecash?.acceptedNetworks).toEqual(['mainnet']);
+      expect(cfg.ecash?.mints).toHaveLength(1);
+      expect(cfg.ecash?.mints[0].network).toBe('mainnet');
 
-      // 2. Alice pays with TESTNET eCash -> admitted immediately
+      // 2. Testnet eCash is strictly rejected (400 unsupported_ecash_network)
       const testnetTok = makeToken(TESTNET_FED, 'https://testmint.scruple.money', 5_000, 1);
-      const rAlice = await fetch(`${srv.url}/api/pay/ecash`, {
+      const rTestnet = await fetch(`${srv.url}/api/pay/ecash`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pubkey: NPUB_ALICE, token: testnetTok }),
+      });
+      expect(rTestnet.status).toBe(400);
+      expect((await rTestnet.json()).error).toBe('unsupported_ecash_network');
+      expect(mod.store.isWhitelisted(PK_ALICE)).toBe(false);
+
+      // 3. Alice pays with MAINNET eCash -> admitted immediately
+      const mainnetTok = makeToken(MAINNET_FED, 'https://scruple.grownostr.org', 5_000, 2);
+      const rAlice = await fetch(`${srv.url}/api/pay/ecash`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pubkey: NPUB_ALICE, token: mainnetTok }),
       });
       expect(rAlice.status).toBe(200);
       const aliceBody = (await rAlice.json()) as InvoiceStatusResponse;
       expect(aliceBody.whitelisted).toBe(true);
       expect(aliceBody.pubkey).toBe(PK_ALICE);
-      expect(aliceBody.ecashPayment?.network).toBe('testnet');
-      expect(aliceBody.ecashPayment?.federationId).toBe(TESTNET_FED);
+      expect(aliceBody.ecashPayment?.network).toBe('mainnet');
+      expect(aliceBody.ecashPayment?.federationId).toBe(MAINNET_FED);
       expect(aliceBody.ecashPayment?.grossGrains).toBe(5_000);
       expect(aliceBody.ecashPayment?.netGrains).toBe(4_999);
       expect(mod.store.isWhitelisted(PK_ALICE)).toBe(true);
 
-      // 3. Replaying the same testnet token for Bob is rejected (409 ecash_token_spent)
+      // 4. Replaying the same mainnet token for Bob is rejected (409 ecash_token_spent)
       const rReplay = await fetch(`${srv.url}/api/pay/ecash`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pubkey: PK_BOB, token: testnetTok }),
+        body: JSON.stringify({ pubkey: PK_BOB, token: mainnetTok }),
       });
       expect(rReplay.status).toBe(409);
       expect((await rReplay.json()).error).toBe('ecash_token_spent');
       expect(mod.store.isWhitelisted(PK_BOB)).toBe(false);
 
-      // 4. Bob pays with MAINNET eCash -> admitted immediately
-      const mainnetTok = makeToken(MAINNET_FED, 'https://mint.scruple.money', 5_000, 2);
-      const rBob = await fetch(`${srv.url}/api/pay/ecash`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pubkey: PK_BOB, token: mainnetTok }),
-      });
-      expect(rBob.status).toBe(200);
-      const bobBody = (await rBob.json()) as InvoiceStatusResponse;
-      expect(bobBody.whitelisted).toBe(true);
-      expect(bobBody.ecashPayment?.network).toBe('mainnet');
-      expect(bobBody.ecashPayment?.federationId).toBe(MAINNET_FED);
-      expect(mod.store.isWhitelisted(PK_BOB)).toBe(true);
-
       // 5. Already-whitelisted Alice submitting another token gets 409 and does NOT burn the token
-      const spareTok = makeToken(TESTNET_FED, 'https://testmint.scruple.money', 5_000, 3);
+      const spareTok = makeToken(MAINNET_FED, 'https://scruple.grownostr.org', 5_000, 3);
       const rAlready = await fetch(`${srv.url}/api/pay/ecash`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1181,7 +1179,7 @@ describe('@scruple-talk/payment', () => {
       expect((await rEvil.json()).error).toBe('untrusted_federation');
 
       // 7. Underpaid token (< 5,000 grains) is rejected (400 insufficient_ecash_amount)
-      const smallTok = makeToken(TESTNET_FED, 'https://testmint.scruple.money', 4_999, 5);
+      const smallTok = makeToken(MAINNET_FED, 'https://scruple.grownostr.org', 4_999, 5);
       const rSmall = await fetch(`${srv.url}/api/pay/ecash`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1200,9 +1198,9 @@ describe('@scruple-talk/payment', () => {
       expect(mod.store.isWhitelisted(PK_CAROL)).toBe(true);
     });
 
-    it('CliEcashRedeemer discovers federation_id from trusted mint /v1/info, routes mainnet vs testnet wallets, and enforces SSRF policy', async () => {
-      expect(isAllowedMintUrl('https://testmint.scruple.money/', false)).toBe(
-        'https://testmint.scruple.money',
+    it('CliEcashRedeemer discovers federation_id from trusted mainnet mint /v1/info, rejects testnet, and enforces SSRF policy', async () => {
+      expect(isAllowedMintUrl('https://scruple.grownostr.org/', false)).toBe(
+        'https://scruple.grownostr.org',
       );
       expect(isAllowedMintUrl('http://127.0.0.1:3338', false)).toBeNull();
       expect(isAllowedMintUrl('http://127.0.0.1:3338', true)).toBe('http://127.0.0.1:3338');
@@ -1215,15 +1213,14 @@ describe('@scruple-talk/payment', () => {
       const redeemer = new CliEcashRedeemer({
         acceptedNetworks: ['mainnet', 'testnet'],
         mints: [
-          { network: 'mainnet', url: 'https://mint.scruple.money', federationId: null },
+          { network: 'mainnet', url: 'https://scruple.grownostr.org', federationId: null },
           { network: 'testnet', url: 'https://testmint.scruple.money', federationId: null },
         ],
         walletDirs: {
           mainnet: join(dir, 'mainnet-wallet'),
-          testnet: join(dir, 'testnet-wallet'),
         },
         fetchFn: async (url) => {
-          if (url === 'https://mint.scruple.money/v1/info') {
+          if (url === 'https://scruple.grownostr.org/v1/info') {
             return {
               ok: true,
               status: 200,
@@ -1234,23 +1231,12 @@ describe('@scruple-talk/payment', () => {
               }),
             };
           }
-          if (url === 'https://testmint.scruple.money/v1/info') {
-            return {
-              ok: true,
-              status: 200,
-              json: async () => ({
-                federation_id: TESTNET_FED,
-                network: 'testnet',
-                fees: { swap_fee_grains: 1 },
-              }),
-            };
-          }
           return { ok: false, status: 404, json: async () => ({}) };
         },
         execFn: async (file, args) => {
           cliCalls.push({ file, args });
           if (args.includes('init')) {
-            return { stdout: '{"network":"testnet"}', stderr: '' };
+            return { stdout: '{"network":"mainnet"}', stderr: '' };
           }
           return {
             stdout: JSON.stringify({
@@ -1264,25 +1250,25 @@ describe('@scruple-talk/payment', () => {
         },
       });
 
-      const testnetTok = makeToken(TESTNET_FED, 'https://testmint.scruple.money', 5_000, 10);
-      const tRes = await redeemer.redeemToken(testnetTok, 5_000);
-      expect(tRes.network).toBe('testnet');
-      expect(tRes.federationId).toBe(TESTNET_FED);
-      expect(tRes.netGrains).toBe(4999);
-      expect(tRes.feeGrains).toBe(1);
+      expect(redeemer.getConfigDTO().acceptedNetworks).toEqual(['mainnet']);
+      expect(redeemer.getConfigDTO().mints).toHaveLength(1);
 
-      const mainnetTok = makeToken(MAINNET_FED, 'https://mint.scruple.money', 5_000, 11);
+      const testnetTok = makeToken(TESTNET_FED, 'https://testmint.scruple.money', 5_000, 10);
+      await expect(redeemer.redeemToken(testnetTok, 5_000)).rejects.toThrow(
+        /Testnet eCash tokens are not accepted/,
+      );
+
+      const mainnetTok = makeToken(MAINNET_FED, 'https://scruple.grownostr.org', 5_000, 11);
       const mRes = await redeemer.redeemToken(mainnetTok, 5_000);
       expect(mRes.network).toBe('mainnet');
       expect(mRes.federationId).toBe(MAINNET_FED);
       expect(mRes.netGrains).toBe(4999);
+      expect(mRes.feeGrains).toBe(1);
 
       const receiveCalls = cliCalls.filter((c) => c.args.includes('receive'));
-      expect(receiveCalls).toHaveLength(2);
-      expect(receiveCalls[0].args).toContain('testnet');
-      expect(receiveCalls[0].args).toContain(join(dir, 'testnet-wallet'));
-      expect(receiveCalls[1].args).toContain('mainnet');
-      expect(receiveCalls[1].args).toContain(join(dir, 'mainnet-wallet'));
+      expect(receiveCalls).toHaveLength(1);
+      expect(receiveCalls[0].args).toContain('mainnet');
+      expect(receiveCalls[0].args).toContain(join(dir, 'mainnet-wallet'));
     });
   });
 });

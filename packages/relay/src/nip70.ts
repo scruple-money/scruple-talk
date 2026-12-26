@@ -14,6 +14,9 @@ export const PROTECTED_AUTHOR_NOT_WHITELISTED_MESSAGE =
 export const GIFT_WRAP_RECIPIENT_REQUIRED_MESSAGE =
   'invalid: gift wrap must specify a valid recipient p tag';
 
+export const SCRUPLE_TIP_INVALID_MESSAGE =
+  'invalid: scruple tip must specify a valid recipient p tag and scash token';
+
 export type Nip70ValidationResult =
   | { ok: true }
   | { ok: false; message: string };
@@ -42,15 +45,30 @@ export function validateNip70Event(
     };
   }
 
-  if (event.kind === NOSTR_KINDS.GIFT_WRAP) {
+  if (event.kind === NOSTR_KINDS.GIFT_WRAP || event.kind === NOSTR_KINDS.SCRUPLE_TIP) {
     const hasRecipient = event.tags.some(
       (tag) => tag.length >= 2 && tag[0] === 'p' && LOWER_HEX_64_RE.test(tag[1]),
     );
     if (!hasRecipient) {
       return {
         ok: false,
-        message: GIFT_WRAP_RECIPIENT_REQUIRED_MESSAGE,
+        message:
+          event.kind === NOSTR_KINDS.GIFT_WRAP
+            ? GIFT_WRAP_RECIPIENT_REQUIRED_MESSAGE
+            : SCRUPLE_TIP_INVALID_MESSAGE,
       };
+    }
+
+    if (event.kind === NOSTR_KINDS.SCRUPLE_TIP) {
+      const hasScash = event.tags.some(
+        (tag) => tag.length >= 2 && tag[0] === 'scash' && tag[1].startsWith('scashA'),
+      );
+      if (!hasScash) {
+        return {
+          ok: false,
+          message: SCRUPLE_TIP_INVALID_MESSAGE,
+        };
+      }
     }
 
     const authedList =
