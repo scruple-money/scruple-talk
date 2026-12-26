@@ -315,7 +315,7 @@ export class PaymentService {
   }
 
   /**
-   * Redeem a SIP-0002 Scruple eCash bearer token (`scashA...`, testnet or mainnet)
+   * Redeem a SIP-0002 Scruple eCash bearer token (`scashA...`, mainnet)
    * and atomically whitelist the bound Nostr pubkey.
    */
   async payWithEcash(req: PayWithEcashRequest): Promise<InvoiceStatusResponse> {
