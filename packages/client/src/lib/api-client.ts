@@ -55,7 +55,7 @@ export function getFallbackAppConfig(): AppConfigResponse {
     blossomUploadMaxBytes: 100 * 1024 * 1024,
     ecash: {
       enabled: true,
-      acceptedNetworks: ['mainnet', 'testnet'],
+      acceptedNetworks: ['mainnet'],
       mints: [],
     },
   };
