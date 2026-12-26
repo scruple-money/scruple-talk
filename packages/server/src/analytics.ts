@@ -95,6 +95,7 @@ export class AnalyticsService {
   private readonly stmtTopics: StatementSync;
   private readonly stmtReplies: StatementSync;
   private readonly stmtReactions: StatementSync;
+  private readonly stmtWhitelistMembers: StatementSync;
   private cachedSnapshot: AnalyticsSnapshot | null = null;
   private computeCount = 0;
 
@@ -143,6 +144,10 @@ export class AnalyticsService {
            WHERE d.target_id = e.id AND d.author_pubkey = e.pubkey
          )`,
     );
+
+    this.stmtWhitelistMembers = this.db.prepare(
+      `SELECT pubkey FROM whitelist ORDER BY granted_at ASC, pubkey ASC`,
+    );
   }
 
   /** Clear cached analytics snapshots so the next read recomputes from SQLite. */
@@ -160,7 +165,15 @@ export class AnalyticsService {
   }
 
   getForumSummary(): ForumSummaryResponse {
-    return this.getSnapshot().forumSummary;
+    const base = this.getSnapshot().forumSummary;
+    const rows = this.stmtWhitelistMembers.all() as unknown as Array<{ pubkey: string }>;
+    const memberPubkeys = rows
+      .map((r) => (typeof r.pubkey === 'string' ? r.pubkey.toLowerCase() : ''))
+      .filter((pk) => pk.length === 64);
+    return {
+      ...base,
+      memberPubkeys,
+    };
   }
 
   private getSnapshot(): AnalyticsSnapshot {

@@ -10,6 +10,8 @@ import React, {
   type ReactNode,
 } from 'react';
 import {
+  extractMentionedPubkeys,
+  getPTagPubkeys,
   NOSTR_KINDS,
   type ParsedReply,
   type ParsedTopic,
@@ -23,7 +25,7 @@ import { useMessages } from './MessagesContext';
 import { useRelay } from './RelayContext';
 import { useOptionalTrade } from './TradeContext';
 
-export type NotificationKind = 'reply' | 'dm' | 'trade';
+export type NotificationKind = 'reply' | 'mention' | 'dm' | 'trade';
 
 export interface NotificationItem {
   id: string;
@@ -122,7 +124,10 @@ export function applyMarkAllNotificationsRead(
 
   for (const item of currentItems) {
     mergedIds.add(item.id);
-    if (item.kind === 'reply' && item.createdAt > maxReplyCreatedAt) {
+    if (
+      (item.kind === 'reply' || item.kind === 'mention') &&
+      item.createdAt > maxReplyCreatedAt
+    ) {
       maxReplyCreatedAt = item.createdAt;
     }
   }
@@ -173,6 +178,55 @@ export function isReplyNotificationForUser({
   return false;
 }
 
+/**
+ * Pure rule determining whether a forum topic (`kind: 11`) mentions `myPubkey`.
+ */
+export function isTopicMentionNotificationForUser({
+  topic,
+  myPubkey,
+  isDeleted = false,
+}: {
+  topic: ParsedTopic;
+  myPubkey: string | null;
+  isDeleted?: boolean;
+}): boolean {
+  if (!myPubkey || isDeleted) return false;
+  if (topic.pubkey === myPubkey) return false;
+  if (getPTagPubkeys(topic.event.tags).includes(myPubkey)) return true;
+  return extractMentionedPubkeys(topic.content).includes(myPubkey);
+}
+
+/**
+ * Pure rule determining whether a forum reply (`kind: 1111`) mentions `myPubkey`.
+ * Matches explicit inline NIP-27 mentions (`nostr:npub1...`/`nostr:nprofile1...`)
+ * OR an additional `["p", myPubkey]` tag when `myPubkey` is neither the parent post
+ * author nor the thread author.
+ */
+export function isReplyMentionNotificationForUser({
+  reply,
+  myPubkey,
+  topic,
+  parentReply,
+  isDeleted = false,
+}: ReplyNotificationCheckInput): boolean {
+  if (!myPubkey || isDeleted) return false;
+  if (reply.pubkey === myPubkey) return false;
+
+  if (extractMentionedPubkeys(reply.content).includes(myPubkey)) return true;
+
+  const isThreadOrParentAuthor =
+    reply.topicAuthorPubkey === myPubkey ||
+    topic?.pubkey === myPubkey ||
+    reply.parentAuthorPubkey === myPubkey ||
+    parentReply?.pubkey === myPubkey;
+
+  if (!isThreadOrParentAuthor && getPTagPubkeys(reply.event.tags).includes(myPubkey)) {
+    return true;
+  }
+
+  return false;
+}
+
 export interface CollectMissingNotificationTopicIdsInput {
   myPubkey: string | null;
   replies: Iterable<ParsedReply>;
@@ -211,15 +265,22 @@ export function collectMissingNotificationTopicIds({
         ? (repliesById.get(reply.parentId) ?? null)
         : null;
 
-    if (
-      !isReplyNotificationForUser({
-        reply,
-        myPubkey,
-        topic: null,
-        parentReply,
-        isDeleted,
-      })
-    ) {
+    const isReplyNotif = isReplyNotificationForUser({
+      reply,
+      myPubkey,
+      topic: null,
+      parentReply,
+      isDeleted,
+    });
+    const isMentionNotif = isReplyMentionNotificationForUser({
+      reply,
+      myPubkey,
+      topic: null,
+      parentReply,
+      isDeleted,
+    });
+
+    if (!isReplyNotif && !isMentionNotif) {
       continue;
     }
 
@@ -271,7 +332,40 @@ export function buildNotifications({
   const items: NotificationItem[] = [];
   const seenIds = new Set<string>();
 
-  // 1. Forum thread / post replies
+  // 1. Forum topic mentions (kind: 11)
+  for (const topic of topicsById.values()) {
+    const isDeleted = deletedEventIds?.has(topic.id) ?? false;
+    if (
+      !isTopicMentionNotificationForUser({
+        topic,
+        myPubkey,
+        isDeleted,
+      })
+    ) {
+      continue;
+    }
+
+    const id = `mention:${topic.id}`;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const read =
+      readIdSet.has(id) || (clearedBefore > 0 && topic.createdAt < clearedBefore);
+
+    items.push({
+      id,
+      kind: 'mention',
+      actorPubkey: topic.pubkey,
+      createdAt: topic.createdAt,
+      read,
+      title: `Mentioned you in "${topic.title}"`,
+      preview: summarizePreview(topic.content),
+      href: buildTopicPostPath(topic.id),
+      topicId: topic.id,
+    });
+  }
+
+  // 2. Forum thread / post replies & reply mentions (kind: 1111)
   for (const reply of replies) {
     const isDeleted = deletedEventIds?.has(reply.id) ?? false;
     const topic = topicsById.get(reply.topicId) ?? null;
@@ -280,15 +374,49 @@ export function buildNotifications({
         ? (repliesById.get(reply.parentId) ?? null)
         : null;
 
-    if (
-      !isReplyNotificationForUser({
-        reply,
-        myPubkey,
-        topic,
-        parentReply,
-        isDeleted,
-      })
-    ) {
+    const isReply = isReplyNotificationForUser({
+      reply,
+      myPubkey,
+      topic,
+      parentReply,
+      isDeleted,
+    });
+    const isMention = isReplyMentionNotificationForUser({
+      reply,
+      myPubkey,
+      topic,
+      parentReply,
+      isDeleted,
+    });
+
+    if (!isReply && !isMention) {
+      continue;
+    }
+
+    if (isMention) {
+      const id = `mention:${reply.id}`;
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
+
+      const title = topic
+        ? `Mentioned you in "${topic.title}"`
+        : 'Mentioned you in a thread';
+
+      const read =
+        readIdSet.has(id) || (clearedBefore > 0 && reply.createdAt < clearedBefore);
+
+      items.push({
+        id,
+        kind: 'mention',
+        actorPubkey: reply.pubkey,
+        createdAt: reply.createdAt,
+        read,
+        title,
+        preview: summarizePreview(reply.content),
+        href: buildTopicPostPath(reply.topicId, reply.id),
+        topicId: reply.topicId,
+        replyId: reply.id,
+      });
       continue;
     }
 
@@ -443,6 +571,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }): Re
       [
         { kinds: [NOSTR_KINDS.FORUM_REPLY], '#P': [pubkey], limit: 200 },
         { kinds: [NOSTR_KINDS.FORUM_REPLY], '#p': [pubkey], limit: 200 },
+        { kinds: [NOSTR_KINDS.FORUM_TOPIC], '#p': [pubkey], limit: 200 },
       ],
       {
         onEvent: (ev) => {

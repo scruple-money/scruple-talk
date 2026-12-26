@@ -7,6 +7,7 @@ import {
   buildReactionTemplate,
   buildReplyTemplate,
   buildTopicTemplate,
+  encodeScashToken,
   NOSTR_KINDS,
   type NostrEvent,
   type UnsignedEventTemplate,
@@ -1111,9 +1112,10 @@ describe('@scruple-talk/relay — Exclusive Paid Nostr Relay', () => {
     unsubscribe();
   });
 
-  it('accepts NIP-70 protected kind 9322 Scruple tips (both authored and anonymous ephemeral) and indexes by #E and #e', async () => {
+  it('accepts NIP-70 protected kind 9322 Scruple tips (both authored and anonymous ephemeral), rejects invalid/spoofed tips, and indexes by #E and #e', async () => {
     const alice = createTestUser();
     const bob = createTestUser();
+    const outsider = createTestUser();
     const ephemeral = createTestUser();
     whitelistStore.seedPubkeys([alice.pk, bob.pk]);
 
@@ -1131,13 +1133,29 @@ describe('@scruple-talk/relay — Exclusive Paid Nostr Relay', () => {
     );
     expect((await aliceWs.publish(topic))[2]).toBe(true);
 
+    const makeValidTipToken = (seedByte: number, amount: number) =>
+      encodeScashToken({
+        fedId: '1'.repeat(64),
+        gatewayUrl: 'https://scruple.grownostr.org',
+        memo: 'tip',
+        notes: [
+          {
+            treeId: 0,
+            leafIndex: seedByte,
+            amount,
+            secret: new Uint8Array(32).fill(seedByte),
+            lockDesc: new Uint8Array(40).fill(seedByte),
+          },
+        ],
+      });
+
     // Signed by authenticated user
     const authoredTip = alice.sign({
       kind: NOSTR_KINDS.SCRUPLE_TIP,
       created_at: now - 20,
       tags: [
         ['-'],
-        ['scash', 'scashAexampletoken1234567890'],
+        ['scash', makeValidTipToken(1, 5000)],
         ['p', bob.pk],
         ['u', '1'.repeat(64), 'https://scruple.grownostr.org'],
         ['amount', '5000'],
@@ -1149,13 +1167,13 @@ describe('@scruple-talk/relay — Exclusive Paid Nostr Relay', () => {
     });
     expect((await aliceWs.publish(authoredTip))[2]).toBe(true);
 
-    // Anonymous ephemeral tip from a whitelisted connection
+    // Anonymous ephemeral tip (non-whitelisted ephemeral key) from a whitelisted connection
     const anonTip = ephemeral.sign({
       kind: NOSTR_KINDS.SCRUPLE_TIP,
       created_at: now - 10,
       tags: [
         ['-'],
-        ['scash', 'scashAanontoken1234567890'],
+        ['scash', makeValidTipToken(2, 10000)],
         ['p', bob.pk],
         ['u', '1'.repeat(64), 'https://scruple.grownostr.org'],
         ['amount', '10000'],
@@ -1167,19 +1185,73 @@ describe('@scruple-talk/relay — Exclusive Paid Nostr Relay', () => {
     });
     expect((await aliceWs.publish(anonTip))[2]).toBe(true);
 
-    // Missing scash tag is rejected
-    const badTip = ephemeral.sign({
+    // Negative 1: Missing scash tag is rejected
+    const missingScash = ephemeral.sign({
       kind: NOSTR_KINDS.SCRUPLE_TIP,
-      created_at: now - 5,
+      created_at: now - 8,
       tags: [['-'], ['p', bob.pk], ['e', topic.id]],
       content: 'fake',
     });
-    expect((await aliceWs.publish(badTip))[2]).toBe(false);
+    expect((await aliceWs.publish(missingScash))[2]).toBe(false);
 
-    const fetched = await aliceWs.query('q-tips', {
+    // Negative 2: Malformed scashA strings are rejected by strict parseScashToken check
+    for (const badToken of ['scashA', 'scashAnotavalidtoken1234567890']) {
+      const malformedScash = alice.sign({
+        kind: NOSTR_KINDS.SCRUPLE_TIP,
+        created_at: now - 7,
+        tags: [['-'], ['scash', badToken], ['p', bob.pk], ['e', topic.id]],
+        content: 'bad token',
+      });
+      expect((await aliceWs.publish(malformedScash))[2]).toBe(false);
+    }
+
+    // Negative 3: Missing recipient p tag is rejected
+    const missingRecipient = alice.sign({
+      kind: NOSTR_KINDS.SCRUPLE_TIP,
+      created_at: now - 6,
+      tags: [['-'], ['scash', makeValidTipToken(3, 5000)], ['e', topic.id]],
+      content: 'no recipient',
+    });
+    expect((await aliceWs.publish(missingRecipient))[2]).toBe(false);
+
+    // Negative 4: Whitelisted Alice cannot republish another whitelisted member's (Bob's) signed tip
+    const bobsTip = bob.sign({
+      kind: NOSTR_KINDS.SCRUPLE_TIP,
+      created_at: now - 5,
+      tags: [
+        ['-'],
+        ['scash', makeValidTipToken(4, 5000)],
+        ['p', alice.pk],
+        ['e', topic.id, instance.url],
+        ['E', topic.id, instance.url],
+      ],
+      content: 'from bob',
+    });
+    const impersonatedRes = await aliceWs.publish(bobsTip);
+    expect(impersonatedRes[2]).toBe(false);
+    expect(impersonatedRes[3]).toBe(PROTECTED_AUTHOR_MISMATCH_MESSAGE);
+
+    // Negative 5: Non-whitelisted authenticated publisher cannot publish tips
+    const { client: outsiderWs, challenge: outsiderChallenge } = await connectClient();
+    expect((await outsiderWs.authenticate(outsider, instance.url, outsiderChallenge))[2]).toBe(true);
+    const outsiderTip = outsider.sign({
+      kind: NOSTR_KINDS.SCRUPLE_TIP,
+      created_at: now - 4,
+      tags: [['-'], ['scash', makeValidTipToken(5, 5000)], ['p', bob.pk], ['e', topic.id]],
+      content: 'unwhitelisted',
+    });
+    expect((await outsiderWs.publish(outsiderTip))[2]).toBe(false);
+
+    const fetchedByBigE = await aliceWs.query('q-tips-big-e', {
       kinds: [NOSTR_KINDS.SCRUPLE_TIP],
       '#E': [topic.id],
     });
-    expect(fetched.map((e) => e.id).sort()).toEqual([authoredTip.id, anonTip.id].sort());
+    expect(fetchedByBigE.map((e) => e.id).sort()).toEqual([authoredTip.id, anonTip.id].sort());
+
+    const fetchedBySmallE = await aliceWs.query('q-tips-small-e', {
+      kinds: [NOSTR_KINDS.SCRUPLE_TIP],
+      '#e': [topic.id],
+    });
+    expect(fetchedBySmallE.map((e) => e.id).sort()).toEqual([authoredTip.id, anonTip.id].sort());
   });
 });

@@ -244,15 +244,13 @@ function classifyCliError(err: unknown): EcashRedemptionError {
   );
 }
 
-function isTestnetMintUrl(rawUrl: string): boolean {
-  const lower = rawUrl.trim().toLowerCase();
-  if (!lower) return false;
-  try {
-    const host = new URL(lower).hostname;
-    return host.includes('testmint') || host.includes('testnet');
-  } catch {
-    return lower.includes('testmint') || lower.includes('testnet');
-  }
+function normalizeAcceptedEcashNetworks(
+  networks?: readonly ScrupleNetwork[],
+): ScrupleNetwork[] {
+  const filtered = (networks ?? []).filter((n) => n !== 'testnet');
+  return filtered.length > 0
+    ? Array.from(new Set(filtered))
+    : [...DEFAULT_ACCEPTED_ECASH_NETWORKS];
 }
 
 /**
@@ -279,11 +277,7 @@ export class CliEcashRedeemer implements EcashRedeemer {
   private readonly networkMutexes = new Map<ScrupleNetwork, Promise<void>>();
 
   constructor(options: CliEcashRedeemerOptions = {}) {
-    const filteredNetworks = (options.acceptedNetworks ?? []).filter((n) => n !== 'testnet');
-    this.acceptedNetworks =
-      filteredNetworks.length > 0
-        ? Array.from(new Set(filteredNetworks))
-        : [...DEFAULT_ACCEPTED_ECASH_NETWORKS];
+    this.acceptedNetworks = normalizeAcceptedEcashNetworks(options.acceptedNetworks);
 
     this.allowLocalMints = Boolean(options.allowLocalMints);
     this.scrupleCashBin = options.scrupleCashBin?.trim() || 'scruple-cash';
@@ -475,13 +469,6 @@ export class CliEcashRedeemer implements EcashRedeemer {
     }
 
     const token = validated.token;
-    if (isTestnetMintUrl(token.gatewayUrl)) {
-      throw new EcashRedemptionError(
-        'unsupported_ecash_network',
-        'Testnet eCash tokens are not accepted for admission; please use mainnet Scruple eCash.',
-        400,
-      );
-    }
     const grossGrains = Number(token.totalAmountGrains);
     if (grossGrains < requiredGrains) {
       throw new EcashRedemptionError(
@@ -562,11 +549,7 @@ export class MockEcashRedeemer implements EcashRedeemer {
   private readonly spentNullifiers = new Set<string>();
 
   constructor(options: MockEcashRedeemerOptions = {}) {
-    const filteredNetworks = (options.acceptedNetworks ?? []).filter((n) => n !== 'testnet');
-    this.acceptedNetworks =
-      filteredNetworks.length > 0
-        ? Array.from(new Set(filteredNetworks))
-        : [...DEFAULT_ACCEPTED_ECASH_NETWORKS];
+    this.acceptedNetworks = normalizeAcceptedEcashNetworks(options.acceptedNetworks);
     this.swapFeeGrains = Math.max(0, options.swapFeeGrains ?? 1);
     this.mints =
       options.mints && options.mints.length > 0
@@ -581,16 +564,17 @@ export class MockEcashRedeemer implements EcashRedeemer {
   }
 
   getConfigDTO(): EcashConfigDTO {
+    const activeMints: EcashMintInfoDTO[] = this.mints
+      .filter((m) => this.acceptedNetworks.includes(m.network))
+      .map((m) => ({
+        network: m.network,
+        url: m.url,
+        federationId: m.federationId,
+      }));
     return {
-      enabled: true,
+      enabled: this.enabled && activeMints.length > 0,
       acceptedNetworks: [...this.acceptedNetworks],
-      mints: this.mints
-        .filter((m) => this.acceptedNetworks.includes(m.network))
-        .map((m) => ({
-          network: m.network,
-          url: m.url,
-          federationId: m.federationId,
-        })),
+      mints: activeMints,
     };
   }
 
@@ -610,13 +594,6 @@ export class MockEcashRedeemer implements EcashRedeemer {
     }
 
     const token = validated.token;
-    if (isTestnetMintUrl(token.gatewayUrl)) {
-      throw new EcashRedemptionError(
-        'unsupported_ecash_network',
-        'Testnet eCash tokens are not accepted for admission; please use mainnet Scruple eCash.',
-        400,
-      );
-    }
     const grossGrains = Number(token.totalAmountGrains);
     if (grossGrains < requiredGrains) {
       throw new EcashRedemptionError(
@@ -707,13 +684,10 @@ export function createEcashRedeemerFromEnv(
   }
 
   const nodeEnv = (env.NODE_ENV ?? 'development').trim().toLowerCase();
-  const explicitNetworks = parseCommaList(env.ECASH_ACCEPTED_NETWORKS)
+  const parsedNetworks = parseCommaList(env.ECASH_ACCEPTED_NETWORKS)
     .map((n) => normalizeNetwork(n))
-    .filter((n): n is ScrupleNetwork => n !== null && n !== 'testnet');
-  const acceptedNetworks: ScrupleNetwork[] =
-    explicitNetworks.length > 0
-      ? Array.from(new Set(explicitNetworks))
-      : [...DEFAULT_ACCEPTED_ECASH_NETWORKS];
+    .filter((n): n is ScrupleNetwork => n !== null);
+  const acceptedNetworks = normalizeAcceptedEcashNetworks(parsedNetworks);
 
   const allowLocalMints =
     parseBooleanFlag(env.ECASH_ALLOW_LOCAL_MINTS) ??

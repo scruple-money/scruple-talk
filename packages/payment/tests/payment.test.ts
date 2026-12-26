@@ -1069,12 +1069,12 @@ describe('@scruple-talk/payment', () => {
   });
 
   // ---------------------------------------------------------------------------
-  // 7. SIP-0002 Scruple eCash Admission (Testnet & Mainnet)
+  // 7. SIP-0002 Scruple eCash Admission (Mainnet-only)
   // ---------------------------------------------------------------------------
 
-  describe('SIP-0002 Scruple eCash Admission (Testnet & Mainnet)', () => {
+  describe('SIP-0002 Scruple eCash Admission (Mainnet-only)', () => {
     const MAINNET_FED = '1'.repeat(64);
-    const TESTNET_FED = 'b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f';
+    const TESTNET_FED = 'fb6ad303'.padEnd(64, 'a');
     const EVIL_FED = 'f'.repeat(64);
 
     function makeToken(fedId: string, gatewayUrl: string, amount: number, seedByte: number): string {
@@ -1120,7 +1120,7 @@ describe('@scruple-talk/payment', () => {
       expect(cfg.ecash?.mints).toHaveLength(1);
       expect(cfg.ecash?.mints[0].network).toBe('mainnet');
 
-      // 2. Testnet eCash is strictly rejected (400 unsupported_ecash_network)
+      // 2. Testnet eCash is strictly rejected by federation trust (not URL substring heuristics)
       const testnetTok = makeToken(TESTNET_FED, 'https://testmint.scruple.money', 5_000, 1);
       const rTestnet = await fetch(`${srv.url}/api/pay/ecash`, {
         method: 'POST',
@@ -1128,8 +1128,26 @@ describe('@scruple-talk/payment', () => {
         body: JSON.stringify({ pubkey: NPUB_ALICE, token: testnetTok }),
       });
       expect(rTestnet.status).toBe(400);
-      expect((await rTestnet.json()).error).toBe('unsupported_ecash_network');
+      expect((await rTestnet.json()).error).toBe('untrusted_federation');
       expect(mod.store.isWhitelisted(PK_ALICE)).toBe(false);
+
+      // 2b. Testnet federation spoofing a neutral/mainnet gateway URL is also rejected
+      const spoofedUrlTestnetTok = makeToken(TESTNET_FED, 'https://scruple.grownostr.org', 5_000, 99);
+      const rSpoofed = await fetch(`${srv.url}/api/pay/ecash`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pubkey: NPUB_ALICE, token: spoofedUrlTestnetTok }),
+      });
+      expect(rSpoofed.status).toBe(400);
+      expect((await rSpoofed.json()).error).toBe('untrusted_federation');
+
+      // 2c. MockEcashRedeemer reports enabled: false when all supplied mints are testnet-only
+      const testnetOnlyMock = new MockEcashRedeemer({
+        acceptedNetworks: ['testnet'],
+        mints: [{ network: 'testnet', url: 'https://testmint.scruple.money', federationId: TESTNET_FED }],
+      });
+      expect(testnetOnlyMock.getConfigDTO().enabled).toBe(false);
+      expect(testnetOnlyMock.getConfigDTO().mints).toHaveLength(0);
 
       // 3. Alice pays with MAINNET eCash -> admitted immediately
       const mainnetTok = makeToken(MAINNET_FED, 'https://scruple.grownostr.org', 5_000, 2);
@@ -1253,15 +1271,17 @@ describe('@scruple-talk/payment', () => {
       expect(redeemer.getConfigDTO().acceptedNetworks).toEqual(['mainnet']);
       expect(redeemer.getConfigDTO().mints).toHaveLength(1);
 
-      const testnetTok = makeToken(TESTNET_FED, 'https://testmint.scruple.money', 5_000, 10);
+      const testnetTok = makeToken(TESTNET_FED, 'https://scruple.grownostr.org', 5_000, 10);
       await expect(redeemer.redeemToken(testnetTok, 5_000)).rejects.toThrow(
-        /Testnet eCash tokens are not accepted/,
+        /not on this relay's trusted mainnet mint list/,
       );
 
-      const mainnetTok = makeToken(MAINNET_FED, 'https://scruple.grownostr.org', 5_000, 11);
+      // Trusted mainnet federation succeeds even if token's untrusted gatewayUrl string contains "testnet"
+      const mainnetTok = makeToken(MAINNET_FED, 'https://testnet-named.example', 5_000, 11);
       const mRes = await redeemer.redeemToken(mainnetTok, 5_000);
       expect(mRes.network).toBe('mainnet');
       expect(mRes.federationId).toBe(MAINNET_FED);
+      expect(mRes.gatewayUrl).toBe('https://scruple.grownostr.org');
       expect(mRes.netGrains).toBe(4999);
       expect(mRes.feeGrains).toBe(1);
 
