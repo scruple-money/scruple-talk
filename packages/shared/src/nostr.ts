@@ -229,11 +229,52 @@ export function buildAuthTemplate(
   };
 }
 
+const NOSTR_MENTION_RE = /nostr:(?:npub1|nprofile1)[023456789acdefghjklmnpqrstuvwxyz]+/gi;
+
+/**
+ * Extract unique lowercase 64-hex pubkeys referenced via NIP-27 `nostr:npub1...`
+ * or `nostr:nprofile1...` URIs in `content` (ignoring fenced code blocks and inline code).
+ */
+export function extractMentionedPubkeys(content: string): string[] {
+  if (!content) return [];
+  const stripped = content
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]+`/g, ' ');
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const re = new RegExp(NOSTR_MENTION_RE.source, 'gi');
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(stripped)) !== null) {
+    const pk = normalizePubkey(match[0]);
+    if (pk && !seen.has(pk)) {
+      seen.add(pk);
+      out.push(pk);
+    }
+  }
+  return out;
+}
+
+/** Extract unique lowercase 64-hex pubkeys from `["p", pubkey]` tags in an event. */
+export function getPTagPubkeys(tags: readonly string[][]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const tag of tags) {
+    if (!Array.isArray(tag) || tag[0] !== 'p' || typeof tag[1] !== 'string') continue;
+    const pk = normalizePubkey(tag[1]);
+    if (pk && !seen.has(pk)) {
+      seen.add(pk);
+      out.push(pk);
+    }
+  }
+  return out;
+}
+
 /** Build a NIP-70-protected NIP-7D `kind: 11` forum topic event template. */
 export function buildTopicTemplate(input: {
   title: string;
   categorySlug: string;
   content: string;
+  mentionedPubkeys?: readonly string[];
   extraTags?: string[][];
   createdAt?: number;
 }): UnsignedEventTemplate {
@@ -245,11 +286,29 @@ export function buildTopicTemplate(input: {
     ['t', slug],
     ['client', 'scruple-talk'],
   ];
+  const seenPTags = new Set<string>();
   if (input.extraTags) {
     for (const tag of input.extraTags) {
-      if (!(tag.length === 1 && tag[0] === '-')) {
-        baseTags.push([...tag]);
+      if (tag.length === 1 && tag[0] === '-') continue;
+      if (tag[0] === 'p' && typeof tag[1] === 'string') {
+        const pk = normalizePubkey(tag[1]);
+        if (pk) {
+          if (seenPTags.has(pk)) continue;
+          seenPTags.add(pk);
+        }
       }
+      baseTags.push([...tag]);
+    }
+  }
+  const mentioned = [
+    ...(input.mentionedPubkeys ?? []),
+    ...extractMentionedPubkeys(input.content),
+  ];
+  for (const rawPk of mentioned) {
+    const pk = normalizePubkey(rawPk);
+    if (pk && !seenPTags.has(pk)) {
+      seenPTags.add(pk);
+      baseTags.push(['p', pk]);
     }
   }
   return {
@@ -270,6 +329,7 @@ export function buildReplyTemplate(input: {
   categorySlug: string;
   relayUrl: string;
   content: string;
+  mentionedPubkeys?: readonly string[];
   extraTags?: string[][];
   createdAt?: number;
 }): UnsignedEventTemplate {
@@ -286,11 +346,32 @@ export function buildReplyTemplate(input: {
     ['t', slug],
     ['client', 'scruple-talk'],
   ];
+  const seenPTags = new Set<string>();
+  const normParentPk = normalizePubkey(input.parentAuthorPubkey);
+  if (normParentPk) seenPTags.add(normParentPk);
+
   if (input.extraTags) {
     for (const tag of input.extraTags) {
-      if (!(tag.length === 1 && tag[0] === '-')) {
-        baseTags.push([...tag]);
+      if (tag.length === 1 && tag[0] === '-') continue;
+      if (tag[0] === 'p' && typeof tag[1] === 'string') {
+        const pk = normalizePubkey(tag[1]);
+        if (pk) {
+          if (seenPTags.has(pk)) continue;
+          seenPTags.add(pk);
+        }
       }
+      baseTags.push([...tag]);
+    }
+  }
+  const mentioned = [
+    ...(input.mentionedPubkeys ?? []),
+    ...extractMentionedPubkeys(input.content),
+  ];
+  for (const rawPk of mentioned) {
+    const pk = normalizePubkey(rawPk);
+    if (pk && !seenPTags.has(pk)) {
+      seenPTags.add(pk);
+      baseTags.push(['p', pk]);
     }
   }
   return {

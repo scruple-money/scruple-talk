@@ -38,10 +38,18 @@ const NotificationRow: React.FC<NotificationRowProps> = ({ item, onSelect }) => 
                 ? 'badge-olive'
                 : item.kind === 'trade'
                   ? 'badge-gold'
-                  : 'badge-rust'
+                  : item.kind === 'mention'
+                    ? 'badge-mention'
+                    : 'badge-rust'
             }`}
           >
-            {item.kind === 'dm' ? 'DM' : item.kind === 'trade' ? 'TRADE' : 'REPLY'}
+            {item.kind === 'dm'
+              ? 'DM'
+              : item.kind === 'trade'
+                ? 'TRADE'
+                : item.kind === 'mention'
+                  ? 'MENTION'
+                  : 'REPLY'}
           </span>
           <span className="notif-item-actor">{actorName}</span>
           <time
