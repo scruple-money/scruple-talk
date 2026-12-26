@@ -78,7 +78,6 @@
   --qr-paper: #faf7ef;
 
   --grain-opacity: 0.32;
-  --grain-blend: multiply;
 
   /* Hard offset shadows */
   --shadow-card: 7px 7px 0 rgba(23, 20, 13, 0.06);
@@ -200,8 +199,7 @@
   --media-bg: #030303;
   --qr-paper: #faf7ef;
 
-  --grain-opacity: 0.035;
-  --grain-blend: soft-light;
+  --grain-opacity: 0;
 
   --shadow-card: inset 0 1px 0 rgba(216, 209, 196, 0.055), 7px 7px 0 rgba(0, 0, 0, 0.55);
   --shadow-panel: inset 0 1px 0 rgba(216, 209, 196, 0.055), 10px 10px 0 rgba(0, 0, 0, 0.62);
