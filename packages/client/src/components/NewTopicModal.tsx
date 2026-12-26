@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useAuth } from '../state/AuthContext';
 import { useConfig } from '../state/ConfigContext';
 import { useForum } from '../state/ForumContext';
 import { PostComposer } from './PostComposer';
@@ -17,7 +18,8 @@ export const NewTopicModal: React.FC<NewTopicModalProps> = ({
   onCreated,
 }) => {
   const { config } = useConfig();
-  const { createTopic } = useForum();
+  const { pubkey } = useAuth();
+  const { createTopic, memberPubkeys, postCountByAuthor } = useForum();
 
   const [categorySlug, setCategorySlug] = useState(
     defaultCategorySlug || config.categories[0]?.slug || 'general-discussion',
@@ -37,7 +39,7 @@ export const NewTopicModal: React.FC<NewTopicModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) onClose();
+      if (e.key === 'Escape' && !e.defaultPrevented && !submitting) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -45,9 +47,9 @@ export const NewTopicModal: React.FC<NewTopicModalProps> = ({
 
   if (!open) return null;
 
-  const handlePublish = async () => {
+  const handlePublish = async (resolvedContent?: string) => {
     const cleanTitle = title.trim();
-    const cleanContent = content.trim();
+    const cleanContent = (resolvedContent ?? content).trim();
     if (!cleanTitle) {
       setError('Please enter a topic title.');
       return;
@@ -163,6 +165,9 @@ export const NewTopicModal: React.FC<NewTopicModalProps> = ({
             submitLabel="PUBLISH TOPIC"
             submitting={submitting}
             error={error}
+            memberPubkeys={memberPubkeys}
+            postCountByAuthor={postCountByAuthor}
+            currentUserPubkey={pubkey}
             disabled={!title.trim()}
           />
         </div>

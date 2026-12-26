@@ -318,6 +318,8 @@ export const TopicPage: React.FC<TopicPageProps> = ({
     repliesByTopicId,
     repliesById,
     reactionsByTargetId,
+    postCountByAuthor,
+    memberPubkeys,
     createReply,
     toggleReaction,
     deleteOwnEvent,
@@ -633,8 +635,9 @@ export const TopicPage: React.FC<TopicPageProps> = ({
     scrollToComposer();
   };
 
-  const handlePublishReply = async () => {
-    if (!topic || !replyDraft.trim()) return;
+  const handlePublishReply = async (resolvedContent?: string) => {
+    const body = (resolvedContent ?? replyDraft).trim();
+    if (!topic || !body) return;
     setSubmitting(true);
     setReplyError(null);
     try {
@@ -643,7 +646,7 @@ export const TopicPage: React.FC<TopicPageProps> = ({
         parentId: replyTarget?.id ?? topic.id,
         parentAuthorPubkey: replyTarget?.pubkey ?? topic.pubkey,
         parentKind: replyTarget?.kind ?? 11,
-        content: replyDraft.trim(),
+        content: body,
       });
       setReplyDraft('');
       setReplyTarget(null);
@@ -653,6 +656,13 @@ export const TopicPage: React.FC<TopicPageProps> = ({
       setSubmitting(false);
     }
   };
+
+  const threadParticipantPubkeys = useMemo(() => {
+    const set = new Set<string>();
+    if (topic) set.add(topic.pubkey);
+    for (const r of replies) set.add(r.pubkey);
+    return Array.from(set);
+  }, [topic, replies]);
 
   const category = topic
     ? config.categories.find((c) => c.slug === topic.categorySlug)
@@ -931,6 +941,10 @@ export const TopicPage: React.FC<TopicPageProps> = ({
           submitLabel="PUBLISH REPLY"
           submitting={submitting}
           error={replyError}
+          priorityPubkeys={threadParticipantPubkeys}
+          memberPubkeys={memberPubkeys}
+          postCountByAuthor={postCountByAuthor}
+          currentUserPubkey={pubkey}
           replyBanner={
             replyTarget
               ? {

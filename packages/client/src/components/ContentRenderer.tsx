@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { truncateNpub } from '@scruple-talk/shared';
+import { pubkeyToNpub, truncateNpub } from '@scruple-talk/shared';
 import {
   extractReferencedPubkeys,
   parseContent,
@@ -27,9 +27,35 @@ interface ContentRendererProps {
   enableUrlPreviews?: boolean;
 }
 
-const NostrProfileChip: React.FC<{ pubkey: string; bech32: string }> = ({ pubkey, bech32 }) => {
+const NostrProfileChip: React.FC<{
+  pubkey: string;
+  bech32: string;
+  onNavigate?: (path: string) => void;
+}> = ({ pubkey, bech32, onNavigate }) => {
   const profile = useProfile(pubkey);
   const name = getDisplayName(pubkey, profile);
+  if (onNavigate) {
+    let profilePath: string;
+    try {
+      profilePath = `/u/${pubkeyToNpub(pubkey)}`;
+    } catch {
+      profilePath = `/u/${pubkey}`;
+    }
+    return (
+      <a
+        href={profilePath}
+        className="nostr-chip"
+        title={`nostr:${bech32}`}
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+          e.preventDefault();
+          onNavigate(profilePath);
+        }}
+      >
+        @{name}
+      </a>
+    );
+  }
   return (
     <span className="nostr-chip" title={`nostr:${bech32}`}>
       @{name}
@@ -277,7 +303,14 @@ function renderInlineNodes(
       case 'video':
         return <InlineVideo key={key} url={node.url} alt={node.alt} />;
       case 'nostr_profile':
-        return <NostrProfileChip key={key} pubkey={node.pubkey} bech32={node.bech32} />;
+        return (
+          <NostrProfileChip
+            key={key}
+            pubkey={node.pubkey}
+            bech32={node.bech32}
+            onNavigate={ctx.onNavigate}
+          />
+        );
       case 'nostr_event': {
         const short = truncateNpub(node.bech32, 10, 6);
         if (ctx.onOpenTopic) {

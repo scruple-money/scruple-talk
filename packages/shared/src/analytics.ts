@@ -34,6 +34,8 @@ export interface ForumSummaryResponse {
   categories: CategoryAnalyticsSummary[];
   topicStats: Record<string, TopicAnalyticsStat>;
   postCountByAuthor: Record<string, number>;
+  /** Whitelisted forum member pubkeys (64-char lowercase hex) for @mention autocomplete. */
+  memberPubkeys?: string[];
   computedAt: number;
 }
 

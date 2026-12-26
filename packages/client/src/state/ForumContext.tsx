@@ -55,6 +55,8 @@ interface ForumContextValue {
   reactionsByTargetId: ReadonlyMap<string, ParsedReaction[]>;
   reactionsByAuthorPubkey: ReadonlyMap<string, ParsedReaction[]>;
   postCountByAuthor: ReadonlyMap<string, number>;
+  /** All known whitelisted/participating forum member pubkeys (64-char lowercase hex). */
+  memberPubkeys: readonly string[];
   deletedEventIds: ReadonlySet<string>;
   categorySummaries: CategorySummary[];
   indexLoading: boolean;
@@ -100,6 +102,11 @@ function collectSummaryPubkeys(summary: ForumSummaryResponse): string[] {
   }
   for (const stat of Object.values(summary.topicStats)) {
     if (stat.lastAuthorPubkey) pubkeys.add(stat.lastAuthorPubkey);
+  }
+  if (Array.isArray(summary.memberPubkeys)) {
+    for (const pk of summary.memberPubkeys) {
+      if (pk) pubkeys.add(pk);
+    }
   }
   return Array.from(pubkeys);
 }
@@ -558,6 +565,26 @@ export const ForumProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return map;
   }, [forumSummary, localPostCountByAuthor]);
 
+  const memberPubkeys = useMemo<readonly string[]>(() => {
+    const set = new Set<string>();
+    if (forumSummary?.memberPubkeys) {
+      for (const pk of forumSummary.memberPubkeys) {
+        if (pk) set.add(pk);
+      }
+    }
+    for (const pk of postCountByAuthor.keys()) set.add(pk);
+    for (const t of activeTopicsById.values()) set.add(t.pubkey);
+    for (const r of activeRepliesById.values()) set.add(r.pubkey);
+    for (const pk of reactionsByAuthorPubkey.keys()) set.add(pk);
+    return Array.from(set);
+  }, [
+    forumSummary,
+    postCountByAuthor,
+    activeTopicsById,
+    activeRepliesById,
+    reactionsByAuthorPubkey,
+  ]);
+
   const deletedEventIds = useMemo(() => {
     const set = new Set<string>();
     for (const t of topicsMap.values()) {
@@ -802,6 +829,7 @@ export const ForumProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       reactionsByTargetId,
       reactionsByAuthorPubkey,
       postCountByAuthor,
+      memberPubkeys,
       deletedEventIds,
       categorySummaries,
       indexLoading,
@@ -823,6 +851,7 @@ export const ForumProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       reactionsByTargetId,
       reactionsByAuthorPubkey,
       postCountByAuthor,
+      memberPubkeys,
       deletedEventIds,
       categorySummaries,
       indexLoading,
@@ -845,4 +874,8 @@ export function useForum(): ForumContextValue {
   const ctx = useContext(ForumContext);
   if (!ctx) throw new Error('useForum must be used inside ForumProvider');
   return ctx;
+}
+
+export function useOptionalForum(): ForumContextValue | null {
+  return useContext(ForumContext);
 }
