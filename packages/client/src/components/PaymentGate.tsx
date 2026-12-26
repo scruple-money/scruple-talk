@@ -247,7 +247,7 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ onEnterForum, compact 
   const ecashNetworksLabel =
     config.ecash?.acceptedNetworks && config.ecash.acceptedNetworks.length > 0
       ? config.ecash.acceptedNetworks.map((n) => n.toUpperCase()).join(' / ')
-      : 'MAINNET / TESTNET';
+      : 'MAINNET';
   const isWhitelisted = Boolean(invoiceStatus?.whitelisted);
   const isPartial =
     !isWhitelisted && Boolean(invoice && invoice.receivedGrains > 0 && invoice.remainingGrains > 0);

@@ -4,7 +4,7 @@
 
 - **Whitelist-only Nostr relay (read & write):** Both `REQ` and `EVENT` require NIP-42 authentication (`kind: 22242`) from a whitelisted Nostr public key.
 - **0-Conf Mempool Admission (`5,000 grains`):** Sending at least **5,000 grains** (`0.00005 XSL` / `0.00005 ℈` — Scruple's exact `DUST_FLOOR`) to a unique BIP-350 Bech32m deposit address (`xsl1p…` / `txsl1p…` / `dxsl1p…`) immediately whitelists the bound `npub` upon clean mempool detection (refusing double-spent 0-conf transactions via Scruple `dsproofs`).
-- **SIP-0002 eCash Admission (Mainnet & Testnet):** Submitting a bearer `scashA…` eCash token of at least **5,000 grains** from a trusted **mainnet** or **testnet** mint (`POST /api/pay/ecash`) performs mandatory swap-on-receipt via `scruple-cash` and immediately whitelists the bound `npub`.
+- **SIP-0002 eCash Admission (Mainnet):** Submitting a bearer `scashA…` eCash token of at least **5,000 grains** from a trusted **mainnet** mint (`POST /api/pay/ecash`) performs mandatory swap-on-receipt via `scruple-cash` and immediately whitelists the bound `npub`. Testnet eCash is rejected.
 - **NIP-70 Protected Events Only:** Every event published to the relay MUST contain the `["-"]` tag and be published directly by its authenticated author (`blocked: only protected events ("-" tag) are accepted`).
 - **Forum Client:** Styled faithfully after `scruple.money` (warm rag paper, Instrument Serif / Newsreader / JetBrains Mono / `℈` glyph, 0px architectural ledger rules), supporting **NIP-07** browser extensions and **NIP-46 `bunker://`** remote signers, NIP-7D topics (`kind: 11`), NIP-22 replies (`kind: 1111`), NIP-25 emoji reactions (`kind: 7`) with reactor avatars inside each reaction pill, NIP-09 deletions (`kind: 5`), safe inline images/videos/markdown/code/mentions, external `kind: 0` profile hydration from public relays, per-author post-count badges beside every name, and user profile pages (`/u/<pubkey>`) listing each member's posts and the posts they reacted to.
 - **Blossom Media Server (`BUD-01` / `BUD-02` / `BUD-11` / `BUD-12`):** Whitelisted members can upload images and videos through the forum composer. Uploads are authorized with signed `kind: 24242` tokens, stored under `BLOSSOM_STORAGE_DIR`, served from `/media` with HTTP range support for video playback, and advertised to Nostr clients through the NIP-11 `blossom_url` extension and a `kind: 10063` Blossom server list event.
@@ -102,18 +102,16 @@ Scruple uses post-quantum **SQIsign Round-3 L1** keys (which have no public-only
     SCRUPLE_PASSPHRASE=   # optional, passed via env only
     ```
 
-### 3. Optional: Configure SIP-0002 eCash Admission (Mainnet & Testnet)
+### 3. Optional: Configure SIP-0002 eCash Admission (Mainnet)
 
-Scruple Talk accepts SIP-0002 bearer `scashA…` tokens on **both mainnet and testnet** simultaneously via `POST /api/pay/ecash` (`{ pubkey, token }`), redeeming them via `scruple-cash receive` (mandatory STARK swap-on-receipt) into separate per-network wallets:
+Scruple Talk accepts SIP-0002 bearer `scashA…` tokens on **mainnet** via `POST /api/pay/ecash` (`{ pubkey, token }`), redeeming them via `scruple-cash receive` (mandatory STARK swap-on-receipt) into the mainnet wallet (testnet eCash tokens are rejected):
 
 ```env
 ECASH_ENABLED=true
-ECASH_ACCEPTED_NETWORKS=mainnet,testnet
-ECASH_MAINNET_MINT_URLS=https://mint.scruple.money
-ECASH_TESTNET_MINT_URLS=https://testmint.scruple.money
+ECASH_ACCEPTED_NETWORKS=mainnet
+ECASH_MAINNET_MINT_URLS=https://scruple.grownostr.org
 ECASH_SCRUPLE_CASH_BIN=scruple-cash
 ECASH_MAINNET_WALLET_DIR=/var/lib/scruple-talk/ecash-mainnet
-ECASH_TESTNET_WALLET_DIR=/var/lib/scruple-talk/ecash-testnet
 ```
 
 ### 4. Build & Run Unified Production Server

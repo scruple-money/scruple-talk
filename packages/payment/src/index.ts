@@ -40,7 +40,6 @@ export {
   createEcashRedeemerFromEnv,
   isAllowedMintUrl,
   DEFAULT_MAINNET_MINT_URL,
-  DEFAULT_TESTNET_MINT_URL,
   DEFAULT_ACCEPTED_ECASH_NETWORKS,
   type EcashRedeemer,
   type EcashRedemptionResult,

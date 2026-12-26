@@ -20,7 +20,6 @@ pnpm build
 # Media and eCash storage directories, owned by the service user.
 install -d -o scruple-talk -g scruple-talk /var/lib/scruple-talk/blossom
 install -d -o scruple-talk -g scruple-talk -m 0700 \
-  /var/lib/scruple-talk/ecash-testnet \
   /var/lib/scruple-talk/ecash-mainnet
 
 set_env() {
@@ -35,8 +34,8 @@ set_env() {
 set_env BLOSSOM_STORAGE_DIR /var/lib/scruple-talk/blossom
 set_env BLOSSOM_PUBLIC_URL https://talk.scruple.money/media
 
-# SIP-0002 eCash admission. The testnet federation at testmint.scruple.money is
-# live; the mainnet mint is not deployed yet, so only testnet is accepted.
+# SIP-0002 mainnet eCash admission via https://scruple.grownostr.org.
+# Testnet eCash admission is disabled.
 if [ ! -x "$SCRUPLE_CASH" ]; then
   echo "ERROR: $SCRUPLE_CASH is missing. Run deploy/install-scruple-cash.sh first." >&2
   exit 1
@@ -47,12 +46,12 @@ if [ -z "$ECASH_PASS" ]; then
   ECASH_PASS="$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 40)"
 fi
 
+sed -i '/^ECASH_TESTNET_/d' "$ENV_FILE"
 set_env ECASH_ENABLED true
-set_env ECASH_ACCEPTED_NETWORKS testnet
-set_env ECASH_TESTNET_MINT_URLS https://testmint.scruple.money
+set_env ECASH_ACCEPTED_NETWORKS mainnet
+set_env ECASH_MAINNET_MINT_URLS https://scruple.grownostr.org
 set_env ECASH_SCRUPLE_CASH_BIN "$SCRUPLE_CASH"
 set_env ECASH_MAINNET_WALLET_DIR /var/lib/scruple-talk/ecash-mainnet
-set_env ECASH_TESTNET_WALLET_DIR /var/lib/scruple-talk/ecash-testnet
 set_env ECASH_ALLOW_LOCAL_MINTS false
 set_env ECASH_PASSPHRASE "$ECASH_PASS"
 
@@ -76,10 +75,9 @@ provision_wallet() {
   fi
 }
 
-provision_wallet testnet /var/lib/scruple-talk/ecash-testnet https://testmint.scruple.money
-provision_wallet mainnet /var/lib/scruple-talk/ecash-mainnet
-chown -R scruple-talk:scruple-talk /var/lib/scruple-talk/ecash-testnet /var/lib/scruple-talk/ecash-mainnet
-chmod 0700 /var/lib/scruple-talk/ecash-testnet /var/lib/scruple-talk/ecash-mainnet
+provision_wallet mainnet /var/lib/scruple-talk/ecash-mainnet https://scruple.grownostr.org
+chown -R scruple-talk:scruple-talk /var/lib/scruple-talk/ecash-mainnet
+chmod 0700 /var/lib/scruple-talk/ecash-mainnet
 
 # sed rewrites the file; restore the service-readable ownership and mode.
 chown root:scruple-talk "$ENV_FILE"
@@ -96,8 +94,9 @@ curl -fsS http://127.0.0.1:3001/api/health >/dev/null
 curl -fsS http://127.0.0.1:3001/media >/dev/null
 curl -fsS http://127.0.0.1:3001/api/config | jq -e '
   (.ecash.enabled == true) and
-  (.ecash.acceptedNetworks | index("testnet") != null) and
-  (.ecash.mints | length > 0)
+  (.ecash.acceptedNetworks == ["mainnet"]) and
+  (.ecash.mints | length > 0) and
+  (.ecash.mints | all(.network == "mainnet"))
 ' >/dev/null
 echo "eCash config verified: $(curl -fsS http://127.0.0.1:3001/api/config | jq -c '.ecash')"
 REMOTE
