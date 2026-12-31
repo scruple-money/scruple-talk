@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   formatGrains,
-  formatXslFromGrains,
   pubkeyToNpub,
   SCRUPLE_SYMBOL,
   stripVariationSelectorPayloads,
@@ -221,7 +220,7 @@ const ReplyBranchView: React.FC<{
                 title={`${formatGrains(node.tipGrainsTotal)} across ${node.tipCount} tip(s)`}
               >
                 <span className="glyph">{SCRUPLE_SYMBOL}</span>{' '}
-                {formatXslFromGrains(node.tipGrainsTotal)}
+                {formatGrains(node.tipGrainsTotal)}
               </span>
             )}
           </div>

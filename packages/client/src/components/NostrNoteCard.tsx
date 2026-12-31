@@ -3,7 +3,6 @@ import { nip19 } from 'nostr-tools';
 import {
   extractStegoPeanutTokens,
   formatGrains,
-  formatXslFromGrains,
   safeExcerpt,
   SCRUPLE_SYMBOL,
   SCRUPLE_TIP_KIND,
@@ -286,7 +285,7 @@ export const NostrNoteCard: React.FC<NostrNoteCardProps> = ({
               title={`${formatGrains(item.tipGrainsTotal)} across ${item.tipCount} verified tip(s)`}
             >
               <span className="glyph">{SCRUPLE_SYMBOL}</span>{' '}
-              {formatXslFromGrains(item.tipGrainsTotal)} ({item.tipCount})
+              {formatGrains(item.tipGrainsTotal)} ({item.tipCount})
             </button>
           )}
         </div>
@@ -298,18 +297,11 @@ export const NostrNoteCard: React.FC<NostrNoteCardProps> = ({
           <div className="nostr-tip-banner-main">
             <span className="nostr-tip-amount mono tabular">
               <span className="glyph">{SCRUPLE_SYMBOL}</span>{' '}
-              {formatXslFromGrains(
+              {formatGrains(
                 item.tipDetail.verifiedGrains > 0
                   ? item.tipDetail.verifiedGrains
                   : item.tipDetail.decodedAmountGrains,
               )}
-            </span>
-            <span className="mono-micro muted">
-              ({formatGrains(
-                item.tipDetail.verifiedGrains > 0
-                  ? item.tipDetail.verifiedGrains
-                  : item.tipDetail.decodedAmountGrains,
-              )})
             </span>
             <span className="nostr-tip-arrow">→</span>
             <a
@@ -371,9 +363,6 @@ export const NostrNoteCard: React.FC<NostrNoteCardProps> = ({
                 </span>
                 <span className="mono tabular" style={{ color: 'var(--rust)', fontWeight: 700 }}>
                   {formatGrains(p.amountGrains)}
-                </span>
-                <span className="mono-micro muted">
-                  ({formatXslFromGrains(p.amountGrains)} {SCRUPLE_SYMBOL})
                 </span>
                 <span className={`badge ${p.isP2pkLocked ? 'badge-olive' : 'badge-gold'}`}>
                   {p.isP2pkLocked ? 'P2PK LOCKED' : 'BEARER TOKEN'}

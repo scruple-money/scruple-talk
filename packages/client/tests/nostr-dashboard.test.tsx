@@ -407,6 +407,8 @@ describe('Scruple Nostr Dashboard routes, dual-kind composer, overview & thread 
     expect(container.textContent).toContain('Alice Scruple');
     expect(container.textContent).toContain('Mining #scruple on RandomX!');
     expect(container.textContent).toContain('scruple.satoshirouter.com');
+    expect(container.textContent).toContain('150,000 grains');
+    expect(container.textContent).not.toContain('0.0015');
   });
 
   it('renders NostrThreadPage with both kind:1 (NIP-10) and kind:1111 (NIP-22) replies', async () => {

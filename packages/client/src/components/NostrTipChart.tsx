@@ -1,8 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   formatGrains,
-  formatXslFromGrains,
-  SCRUPLE_SYMBOL,
   type NostrTimeBucketDTO,
 } from '@scruple-talk/shared';
 
@@ -39,11 +37,11 @@ function formatBucketFull(ts: number, bucketSize: 'hour' | 'day'): string {
 }
 
 function formatCompactGrainsAxis(grains: number): string {
-  if (grains >= 100_000_000) {
-    return `${(grains / 100_000_000).toFixed(2)} ${SCRUPLE_SYMBOL}`;
+  if (grains >= 1_000_000_000) {
+    return `${(grains / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`;
   }
   if (grains >= 1_000_000) {
-    return `${(grains / 1_000_000).toFixed(1)}M`;
+    return `${(grains / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
   }
   if (grains >= 1_000) {
     return `${(grains / 1_000).toFixed(0)}k`;
@@ -134,15 +132,15 @@ export const NostrTipChart: React.FC<NostrTipChartProps> = ({
             <strong>{formatBucketFull(hovered.bucket.bucketTs, bucketSize)}</strong>
             {' · '}
             <span style={{ color: 'var(--rust)' }}>
-              {formatXslFromGrains(hovered.bucket.verifiedGrains)} {SCRUPLE_SYMBOL}
+              {formatGrains(hovered.bucket.verifiedGrains)}
             </span>{' '}
-            ({formatGrains(hovered.bucket.verifiedGrains)}) · {hovered.bucket.tipCount}{' '}
+            · {hovered.bucket.tipCount}{' '}
             {hovered.bucket.tipCount === 1 ? 'tip' : 'tips'}
           </span>
         ) : (
           <span className="nostr-chart-readout mono-micro muted">
             {hasData
-              ? `PEAK BUCKET: ${formatXslFromGrains(maxGrains)} ${SCRUPLE_SYMBOL} · HOVER BAR TO INSPECT`
+              ? `PEAK BUCKET: ${formatGrains(maxGrains)} · HOVER BAR TO INSPECT`
               : 'NO VERIFIED TIPS RECORDED IN THIS PERIOD YET'}
           </span>
         )}

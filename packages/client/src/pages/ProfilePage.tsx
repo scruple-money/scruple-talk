@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  formatGrains,
   formatXslFromGrains,
   NOSTR_KINDS,
   normalizePubkey,
@@ -477,7 +478,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 </span>
                 {nostrDetail.stats.receivedGrains > 0 && (
                   <span className="badge badge-rust mono tabular">
-                    {formatXslFromGrains(nostrDetail.stats.receivedGrains)} {SCRUPLE_SYMBOL} RECEIVED
+                    {formatGrains(nostrDetail.stats.receivedGrains).toUpperCase()} RECEIVED
                   </span>
                 )}
                 <a

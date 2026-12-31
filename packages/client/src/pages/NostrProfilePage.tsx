@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   formatGrains,
-  formatXslFromGrains,
   normalizePubkey,
   pubkeyToNpub,
   SCRUPLE_SYMBOL,
@@ -201,14 +200,14 @@ export const NostrProfilePage: React.FC<NostrProfilePageProps> = ({
                 <div className="nostr-kpi-card" style={{ boxShadow: 'none', padding: '0.7rem 0.85rem' }}>
                   <span className="mono-micro muted">RECEIVED</span>
                   <div className="mono tabular" style={{ color: 'var(--rust)', fontWeight: 700, fontSize: '1.05rem' }}>
-                    {formatXslFromGrains(detail.stats.receivedGrains)} {SCRUPLE_SYMBOL}
+                    {formatGrains(detail.stats.receivedGrains)}
                   </div>
                   <span className="mono-micro muted">{detail.stats.receivedTipCount} verified</span>
                 </div>
                 <div className="nostr-kpi-card" style={{ boxShadow: 'none', padding: '0.7rem 0.85rem' }}>
                   <span className="mono-micro muted">SENT</span>
                   <div className="mono tabular" style={{ fontWeight: 700, fontSize: '1.05rem' }}>
-                    {formatXslFromGrains(detail.stats.sentGrains)} {SCRUPLE_SYMBOL}
+                    {formatGrains(detail.stats.sentGrains)}
                   </div>
                   <span className="mono-micro muted">{detail.stats.sentTipCount} verified</span>
                 </div>
@@ -356,8 +355,7 @@ export const NostrProfilePage: React.FC<NostrProfilePageProps> = ({
                     <div key={t.eventId} className="nostr-side-tip-row">
                       <div className="nostr-side-tip-top">
                         <span className="mono tabular nostr-side-tip-amt">
-                          +{formatXslFromGrains(t.verifiedGrains > 0 ? t.verifiedGrains : t.decodedAmountGrains)}{' '}
-                          {SCRUPLE_SYMBOL}
+                          +{formatGrains(t.verifiedGrains > 0 ? t.verifiedGrains : t.decodedAmountGrains)}
                         </span>
                         <span className="mono-micro muted" title={formatExactTimestamp(t.createdAt)}>
                           {formatRelativeTime(t.createdAt)}
@@ -375,7 +373,6 @@ export const NostrProfilePage: React.FC<NostrProfilePageProps> = ({
                         >
                           {displayLabel(t.senderPubkey, detail.profiles)}
                         </a>
-                        <span className="mono-micro muted">({formatGrains(t.decodedAmountGrains)})</span>
                       </div>
                       {t.message && <p className="nostr-side-tip-msg">“{t.message}”</p>}
                     </div>
@@ -396,8 +393,7 @@ export const NostrProfilePage: React.FC<NostrProfilePageProps> = ({
                     <div key={t.eventId} className="nostr-side-tip-row">
                       <div className="nostr-side-tip-top">
                         <span className="mono tabular" style={{ fontWeight: 600 }}>
-                          {formatXslFromGrains(t.verifiedGrains > 0 ? t.verifiedGrains : t.decodedAmountGrains)}{' '}
-                          {SCRUPLE_SYMBOL}
+                          {formatGrains(t.verifiedGrains > 0 ? t.verifiedGrains : t.decodedAmountGrains)}
                         </span>
                         <span className="mono-micro muted" title={formatExactTimestamp(t.createdAt)}>
                           {formatRelativeTime(t.createdAt)}

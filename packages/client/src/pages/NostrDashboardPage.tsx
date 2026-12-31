@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatGrains,
-  formatXslFromGrains,
   pubkeyToNpub,
   SCRUPLE_SYMBOL,
   truncateNpub,
@@ -582,10 +581,10 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                 <span className="glyph" style={{ color: 'var(--rust)' }}>
                   {SCRUPLE_SYMBOL}
                 </span>{' '}
-                {activeStats ? formatXslFromGrains(activeStats.totals.verifiedGrains) : '—'}
+                {activeStats ? formatGrains(activeStats.totals.verifiedGrains) : '—'}
               </div>
               <div className="nostr-kpi-sub mono-micro muted">
-                {activeStats ? formatGrains(activeStats.totals.verifiedGrains) : 'Loading…'}
+                {activeStats ? `${formatCount(activeStats.totals.verifiedTipCount)} verified tips` : 'Loading…'}
                 {activeStats?.previousPeriod?.grainsChangePct !== null &&
                   activeStats?.previousPeriod?.grainsChangePct !== undefined && (
                     <span
@@ -690,9 +689,7 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                       }
                     >
                       <strong>{hostFromUrl(m.url)}</strong>
-                      <span>
-                        {formatXslFromGrains(m.verifiedGrains)} {SCRUPLE_SYMBOL}
-                      </span>
+                      <span>{formatGrains(m.verifiedGrains)}</span>
                       <span className="muted">({m.enabledUserCount} users)</span>
                     </button>
                   ))}
@@ -793,11 +790,7 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                       <div key={tip.eventId} className="nostr-side-tip-row">
                         <div className="nostr-side-tip-top">
                           <span className="mono tabular nostr-side-tip-amt">
-                            <span className="glyph">{SCRUPLE_SYMBOL}</span>{' '}
-                            {formatXslFromGrains(tip.verifiedGrains)}
-                            <span className="mono-micro muted" style={{ marginLeft: '0.4rem', fontWeight: 400 }}>
-                              ({formatGrains(tip.verifiedGrains)})
-                            </span>
+                            {formatGrains(tip.verifiedGrains)}
                           </span>
                           <span className="mono-micro muted">
                             {formatRelativeTime(tip.createdAt)}
@@ -891,7 +884,7 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                           {displayLabel(row.pubkey, activeStats.profiles)}
                         </span>
                         <span className="mono tabular" style={{ color: 'var(--rust)', fontWeight: 600 }}>
-                          {formatXslFromGrains(row.verifiedGrains)} {SCRUPLE_SYMBOL}
+                          {formatGrains(row.verifiedGrains)}
                         </span>
                       </a>
                     ))}
@@ -1220,7 +1213,7 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                       <div>
                         <span className="mono-micro muted">RECEIVED</span>
                         <div className="mono tabular" style={{ color: 'var(--rust)', fontWeight: 600 }}>
-                          {formatXslFromGrains(entry.receivedGrains)} {SCRUPLE_SYMBOL}
+                          {formatGrains(entry.receivedGrains)}
                         </div>
                         <span className="mono-micro muted">
                           {entry.receivedTipCount} {entry.receivedTipCount === 1 ? 'tip' : 'tips'}
@@ -1229,7 +1222,7 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                       <div>
                         <span className="mono-micro muted">SENT</span>
                         <div className="mono tabular" style={{ fontWeight: 600 }}>
-                          {formatXslFromGrains(entry.sentGrains)} {SCRUPLE_SYMBOL}
+                          {formatGrains(entry.sentGrains)}
                         </div>
                         <span className="mono-micro muted">
                           {entry.sentTipCount} {entry.sentTipCount === 1 ? 'tip' : 'tips'}
@@ -1340,10 +1333,11 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                     <span className="glyph" style={{ color: 'var(--rust)' }}>
                       {SCRUPLE_SYMBOL}
                     </span>{' '}
-                    {formatXslFromGrains(activeStats.totals.verifiedGrains)}
+                    {formatGrains(activeStats.totals.verifiedGrains)}
                   </div>
                   <div className="nostr-kpi-sub mono-micro muted">
-                    {formatGrains(activeStats.totals.verifiedGrains)}
+                    {formatCount(activeStats.totals.verifiedTipCount)} verified tips ·{' '}
+                    {formatCount(activeStats.totals.uniqueTippers)} tippers
                   </div>
                 </div>
                 <div className="nostr-kpi-card">
@@ -1352,8 +1346,7 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                     {formatGrains(activeStats.totals.averageTipGrains)}
                   </div>
                   <div className="nostr-kpi-sub mono-micro muted">
-                    Largest: {formatXslFromGrains(activeStats.totals.largestTipGrains)}{' '}
-                    {SCRUPLE_SYMBOL}
+                    Largest: {formatGrains(activeStats.totals.largestTipGrains)}
                   </div>
                 </div>
                 <div className="nostr-kpi-card">
@@ -1422,7 +1415,7 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                           </span>
                           <span className="mono-micro muted">{r.tipCount} tips</span>
                           <span className="mono tabular" style={{ color: 'var(--rust)', fontWeight: 600 }}>
-                            {formatXslFromGrains(r.verifiedGrains)} {SCRUPLE_SYMBOL}
+                            {formatGrains(r.verifiedGrains)}
                           </span>
                         </a>
                       ))
@@ -1461,7 +1454,7 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                           </span>
                           <span className="mono-micro muted">{r.tipCount} tips</span>
                           <span className="mono tabular" style={{ fontWeight: 600 }}>
-                            {formatXslFromGrains(r.verifiedGrains)} {SCRUPLE_SYMBOL}
+                            {formatGrains(r.verifiedGrains)}
                           </span>
                         </a>
                       ))
@@ -1487,11 +1480,10 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                       <div key={tip.eventId} className="nostr-largest-tip-card">
                         <div className="nostr-side-tip-top">
                           <span className="mono tabular nostr-side-tip-amt">
-                            <span className="glyph">{SCRUPLE_SYMBOL}</span>{' '}
-                            {formatXslFromGrains(tip.verifiedGrains)}
+                            {formatGrains(tip.verifiedGrains)}
                           </span>
                           <span className="mono-micro muted">
-                            {formatGrains(tip.verifiedGrains)}
+                            {formatRelativeTime(tip.createdAt)}
                           </span>
                         </div>
                         <div className="nostr-side-tip-parties">
@@ -1524,7 +1516,7 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                         )}
                         <div className="nostr-side-tip-top" style={{ marginTop: 'auto' }}>
                           <span className="mono-micro muted">
-                            {formatRelativeTime(tip.createdAt)}
+                            {hostFromUrl(tip.fedUrl)}
                           </span>
                           {tip.targetEventId && (
                             <a
@@ -1662,16 +1654,12 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                             </td>
                             <td className="num mono tabular">
                               <strong style={{ color: 'var(--rust)' }}>
-                                {formatXslFromGrains(
+                                {formatGrains(
                                   tip.verifiedGrains > 0
                                     ? tip.verifiedGrains
                                     : tip.decodedAmountGrains,
-                                )}{' '}
-                                {SCRUPLE_SYMBOL}
+                                )}
                               </strong>
-                              <div className="mono-micro muted">
-                                {formatGrains(tip.decodedAmountGrains)}
-                              </div>
                             </td>
                             <td className="mono-micro">{hostFromUrl(tip.fedUrl)}</td>
                             <td>
