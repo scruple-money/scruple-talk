@@ -1114,13 +1114,15 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
               >
                 KIND:10022 ({dirData ? formatCount(dirData.kind10022Count) : '—'})
               </button>
-              <button
-                type="button"
-                className={`nostr-period-pill ${dirSource === '0' ? 'active' : ''}`}
-                onClick={() => setDirSource('0')}
-              >
-                LEGACY KIND:0 ({dirData ? formatCount(dirData.legacyKind0Count) : '—'})
-              </button>
+              {dirData && dirData.legacyKind0Count > 0 && (
+                <button
+                  type="button"
+                  className={`nostr-period-pill ${dirSource === '0' ? 'active' : ''}`}
+                  onClick={() => setDirSource('0')}
+                >
+                  LEGACY KIND:0 ({formatCount(dirData.legacyKind0Count)})
+                </button>
+              )}
             </div>
 
             <div className="nostr-filter-right">

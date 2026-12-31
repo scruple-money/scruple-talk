@@ -13,6 +13,8 @@ import {
   encodeStegoPeanut,
   extractStegoPeanutTokens,
   inspectScashToken,
+  isTestnetOrLocalMint,
+  isValidScrupleMintUrl,
   matchScrupleDiscourse,
   parseKind0MetadataEvent,
   parseNip65RelayListEvent,
@@ -410,5 +412,59 @@ describe('Public Nostr kind:1 (NIP-10) & kind:1111 (NIP-22) threading + Scruple 
         content: 'Take that rumor with a grain of salt.',
       }),
     ).toBeNull();
+  });
+
+  it('rejects testnet and localhost mints in configs, tips, and embedded peanuts', () => {
+    const sk = generateSecretKey();
+    const pk = getPublicKey(sk);
+    const TESTNET_FED = 'b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f';
+
+    expect(isValidScrupleMintUrl('https://scruple.satoshirouter.com')).toBe(true);
+    expect(isValidScrupleMintUrl('https://scruple.grownostr.org')).toBe(true);
+    expect(isValidScrupleMintUrl('https://testmint.scruple.money')).toBe(false);
+    expect(isValidScrupleMintUrl('http://127.0.0.1:39149')).toBe(false);
+    expect(isTestnetOrLocalMint({ fedId: TESTNET_FED })).toBe(true);
+    expect(isTestnetOrLocalMint({ url: 'https://testnet.example.com' })).toBe(true);
+
+    // kind:10022 with only testnet mint is rejected
+    const testnetCfg = finalizeEvent(
+      {
+        kind: SCRUPLE_TIP_CONFIG_KIND,
+        created_at: 1798670010,
+        tags: [
+          ['pubkey', SQISIGN_PK],
+          ['mint', TESTNET_FED, 'https://testmint.scruple.money'],
+        ],
+        content: '',
+      },
+      sk,
+    );
+    expect(parseScrupleTipConfigEvent(testnetCfg)).toBeNull();
+
+    // kind:9322 testnet tip is rejected
+    const lockDesc = encodeP2pkLockDescriptor({ receiverPkHex: SQISIGN_PK, locktime: 0n });
+    const testnetTok = encodeScashToken({
+      fedId: TESTNET_FED,
+      gatewayUrl: 'https://testmint.scruple.money',
+      notes: [{ treeId: 0, leafIndex: 1, amount: 100_000n, secret: new Uint8Array(32).fill(3), lockDesc }],
+    });
+    const testnetTip = finalizeEvent(
+      {
+        kind: SCRUPLE_TIP_KIND,
+        created_at: 1798670020,
+        tags: [
+          ['scash', testnetTok],
+          ['p', pk],
+          ['u', TESTNET_FED, 'https://testmint.scruple.money'],
+        ],
+        content: '',
+      },
+      sk,
+    );
+    expect(parseScrupleTipEvent(testnetTip)).toBeNull();
+
+    // Embedded testnet peanut is ignored
+    const testnetPeanut = `Testing ${encodeStegoPeanut('🌾', testnetTok)}`;
+    expect(extractStegoPeanutTokens(testnetPeanut)).toHaveLength(0);
   });
 });

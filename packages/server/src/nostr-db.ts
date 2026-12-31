@@ -6,10 +6,13 @@ import {
   DEFAULT_PUBLIC_SEARCH_RELAYS,
   DEFAULT_PUBLIC_SEED_RELAYS,
   hasProtectedTag,
+  inspectScashToken,
+  isTestnetOrLocalMint,
+  isValidScrupleMintUrl,
+  KNOWN_TESTNET_FEDERATION_IDS,
   matchScrupleDiscourse,
   normalizePubkey,
   normalizeRelayUrl,
-  isValidScrupleMintUrl,
   parseKind0MetadataEvent,
   parseNip65RelayListEvent,
   parsePublicThreadReply,
@@ -556,6 +559,209 @@ export class NostrStore {
         throw err;
       }
     }
+
+    // Migration v4: purge all testnet & local devnet mints, tips, rollups, and testnet-only legacy profiles,
+    // then rebuild rollups and feed tip totals strictly from mainnet verified notes.
+    if (this.getKv('schema_migration_v4_purge_testnet_data') !== '1') {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const badFeds = new Set<string>(KNOWN_TESTNET_FEDERATION_IDS);
+        const goodFeds = new Set<string>();
+
+        const scanUrlRows = (
+          rows: Array<{ fed_id: string; url: string | null }>,
+        ): void => {
+          for (const r of rows) {
+            const fed = r.fed_id.toLowerCase();
+            if (r.url && isValidScrupleMintUrl(r.url) && !isTestnetOrLocalMint({ fedId: fed, url: r.url })) {
+              goodFeds.add(fed);
+            } else if (isTestnetOrLocalMint({ fedId: fed, url: r.url })) {
+              badFeds.add(fed);
+            }
+          }
+        };
+
+        scanUrlRows(
+          this.db.prepare('SELECT fed_id, url FROM nostr_mints').all() as Array<{
+            fed_id: string;
+            url: string | null;
+          }>,
+        );
+        scanUrlRows(
+          this.db
+            .prepare('SELECT DISTINCT fed_id, fed_url AS url FROM nostr_tips')
+            .all() as Array<{ fed_id: string; url: string | null }>,
+        );
+        scanUrlRows(
+          this.db.prepare('SELECT fed_id, url FROM nostr_known_user_mints').all() as Array<{
+            fed_id: string;
+            url: string | null;
+          }>,
+        );
+
+        // Keep any federation known to be mainnet (unless explicitly listed in KNOWN_TESTNET_FEDERATION_IDS)
+        for (const gf of goodFeds) {
+          if (!KNOWN_TESTNET_FEDERATION_IDS.has(gf)) badFeds.delete(gf);
+        }
+
+        const badFedList = [...badFeds];
+        if (badFedList.length > 0) {
+          const badFedJson = JSON.stringify(badFedList);
+          const badTipIds = (
+            this.db
+              .prepare(
+                `SELECT event_id FROM nostr_tips
+                 WHERE fed_id IN (SELECT value FROM json_each(?))`,
+              )
+              .all(badFedJson) as Array<{ event_id: string }>
+          ).map((r) => r.event_id);
+
+          if (badTipIds.length > 0) {
+            const badTipJson = JSON.stringify(badTipIds);
+            this.db
+              .prepare('DELETE FROM nostr_feed_items WHERE event_id IN (SELECT value FROM json_each(?))')
+              .run(badTipJson);
+            this.db
+              .prepare('DELETE FROM nostr_events WHERE id IN (SELECT value FROM json_each(?))')
+              .run(badTipJson);
+          }
+
+          this.db
+            .prepare('DELETE FROM nostr_tips WHERE fed_id IN (SELECT value FROM json_each(?))')
+            .run(badFedJson);
+          this.db
+            .prepare('DELETE FROM nostr_tip_notes WHERE fed_id IN (SELECT value FROM json_each(?))')
+            .run(badFedJson);
+          this.db
+            .prepare('DELETE FROM nostr_mints WHERE fed_id IN (SELECT value FROM json_each(?))')
+            .run(badFedJson);
+          this.db
+            .prepare('DELETE FROM nostr_known_user_mints WHERE fed_id IN (SELECT value FROM json_each(?))')
+            .run(badFedJson);
+        }
+
+        // Strip testnet/local mints from legacy kind:0 profiles & kind:10022 configs
+        const profRows = this.db
+          .prepare("SELECT pubkey, legacy_scruple_mints_json FROM nostr_profiles WHERE legacy_scruple_mints_json != '[]'")
+          .all() as Array<{ pubkey: string; legacy_scruple_mints_json: string }>;
+        for (const pr of profRows) {
+          const kept = safeParseJson<ScrupleMintEntry[]>(pr.legacy_scruple_mints_json, []).filter(
+            (m) => isValidScrupleMintUrl(m.url) && !isTestnetOrLocalMint({ fedId: m.fedId, url: m.url }),
+          );
+          if (kept.length === 0) {
+            this.db
+              .prepare("UPDATE nostr_profiles SET legacy_scruple_pk = NULL, legacy_scruple_mints_json = '[]' WHERE pubkey = ?")
+              .run(pr.pubkey);
+          } else {
+            this.db
+              .prepare('UPDATE nostr_profiles SET legacy_scruple_mints_json = ? WHERE pubkey = ?')
+              .run(JSON.stringify(kept), pr.pubkey);
+          }
+        }
+
+        const cfgRows = this.db
+          .prepare('SELECT pubkey, mints_json FROM nostr_tip_configs')
+          .all() as Array<{ pubkey: string; mints_json: string }>;
+        for (const cr of cfgRows) {
+          const kept = safeParseJson<ScrupleMintEntry[]>(cr.mints_json, []).filter(
+            (m) => isValidScrupleMintUrl(m.url) && !isTestnetOrLocalMint({ fedId: m.fedId, url: m.url }),
+          );
+          if (kept.length === 0) {
+            this.db.prepare('DELETE FROM nostr_tip_configs WHERE pubkey = ?').run(cr.pubkey);
+          } else {
+            this.db
+              .prepare('UPDATE nostr_tip_configs SET mints_json = ? WHERE pubkey = ?')
+              .run(JSON.stringify(kept), cr.pubkey);
+          }
+        }
+
+        // Rebuild hourly and daily rollup tables cleanly from remaining mainnet counted tip notes
+        this.db.exec('DELETE FROM nostr_tip_rollups_hourly');
+        this.db.exec('DELETE FROM nostr_tip_rollups_daily');
+
+        const noteRows = this.db
+          .prepare(
+            `SELECT created_at, fed_id, amount_grains, is_attributed, attributed_event_id
+             FROM nostr_tip_notes
+             WHERE counted_in_stats = 1`,
+          )
+          .all() as Array<{
+          created_at: number;
+          fed_id: string;
+          amount_grains: number;
+          is_attributed: number;
+          attributed_event_id: string;
+        }>;
+
+        const seenHourEvent = new Set<string>();
+        const seenDayEvent = new Set<string>();
+        for (const n of noteRows) {
+          const hourTs = Math.floor(n.created_at / 3600) * 3600;
+          const dayTs = Math.floor(n.created_at / 86400) * 86400;
+          const fed = n.fed_id.toLowerCase();
+          const saltGrains = n.is_attributed === 1 ? n.amount_grains : 0;
+
+          for (const k of ['ALL', fed]) {
+            const hKey = `${hourTs}:${k}:${n.attributed_event_id}`;
+            const hEvDelta = seenHourEvent.has(hKey) ? 0 : 1;
+            seenHourEvent.add(hKey);
+            this.db
+              .prepare(
+                `INSERT INTO nostr_tip_rollups_hourly
+                   (bucket_ts, fed_id, verified_grains, note_count, tip_event_count, salt_attributed_grains)
+                 VALUES (?, ?, ?, 1, ?, ?)
+                 ON CONFLICT(bucket_ts, fed_id) DO UPDATE SET
+                   verified_grains = verified_grains + excluded.verified_grains,
+                   note_count = note_count + 1,
+                   tip_event_count = tip_event_count + excluded.tip_event_count,
+                   salt_attributed_grains = salt_attributed_grains + excluded.salt_attributed_grains`,
+              )
+              .run(hourTs, k, n.amount_grains, hEvDelta, saltGrains);
+
+            const dKey = `${dayTs}:${k}:${n.attributed_event_id}`;
+            const dEvDelta = seenDayEvent.has(dKey) ? 0 : 1;
+            seenDayEvent.add(dKey);
+            this.db
+              .prepare(
+                `INSERT INTO nostr_tip_rollups_daily
+                   (bucket_ts, fed_id, verified_grains, note_count, tip_event_count, salt_attributed_grains)
+                 VALUES (?, ?, ?, 1, ?, ?)
+                 ON CONFLICT(bucket_ts, fed_id) DO UPDATE SET
+                   verified_grains = verified_grains + excluded.verified_grains,
+                   note_count = note_count + 1,
+                   tip_event_count = tip_event_count + excluded.tip_event_count,
+                   salt_attributed_grains = salt_attributed_grains + excluded.salt_attributed_grains`,
+              )
+              .run(dayTs, k, n.amount_grains, dEvDelta, saltGrains);
+          }
+        }
+
+        // Recompute tip counts & totals on nostr_feed_items and prune orphaned testnet-only 'tipped' notes
+        this.db.exec(`
+          UPDATE nostr_feed_items
+          SET tip_count = COALESCE((
+                SELECT COUNT(*) FROM nostr_tips t
+                WHERE t.target_event_id = nostr_feed_items.event_id
+                  AND t.validation_status = 'verified' AND t.verified_grains > 0
+              ), 0),
+              tip_grains_total = COALESCE((
+                SELECT SUM(t.verified_grains) FROM nostr_tips t
+                WHERE t.target_event_id = nostr_feed_items.event_id
+                  AND t.validation_status = 'verified' AND t.verified_grains > 0
+              ), 0)
+          WHERE kind IN (1, 1111)
+        `);
+        this.db.exec(
+          "DELETE FROM nostr_feed_items WHERE match_reason = 'tipped' AND tip_count = 0",
+        );
+
+        this.setKv('schema_migration_v4_purge_testnet_data', '1');
+        this.db.exec('COMMIT');
+      } catch (err) {
+        this.db.exec('ROLLBACK');
+        throw err;
+      }
+    }
   }
 
   private seedInitialRelays(extraSeeds: readonly string[]): void {
@@ -770,7 +976,7 @@ export class NostrStore {
 
   private upsertMint(fedId: string, url: string | null, seenAt: number): void {
     const cleanUrl = url && isValidScrupleMintUrl(url) ? url.trim().replace(/\/+$/, '') : null;
-    if (!cleanUrl) return;
+    if (!cleanUrl || isTestnetOrLocalMint({ fedId, url: cleanUrl })) return;
     this.db
       .prepare(
         `INSERT INTO nostr_mints (fed_id, url, last_seen_at)
@@ -803,6 +1009,7 @@ export class NostrStore {
     url: string | null,
     seenAt: number,
   ): void {
+    if (isTestnetOrLocalMint({ fedId, url })) return;
     const cleanUrl = url && isValidScrupleMintUrl(url) ? url.trim().replace(/\/+$/, '') : null;
     this.db
       .prepare(
@@ -949,6 +1156,24 @@ export class NostrStore {
       return { accepted: false, duplicate: false, reason: 'Invalid Nostr event signature or id.' };
     }
 
+    // Reject testnet and localhost/devnet kind:9322 tips before storing anything in SQLite
+    if (event.kind === SCRUPLE_TIP_KIND) {
+      const parsedTip = parseScrupleTipEvent(event);
+      if (!parsedTip) {
+        return { accepted: false, duplicate: false, reason: 'Invalid or non-mainnet Scruple tip event ignored.' };
+      }
+      const inspected = inspectScashToken(parsedTip.token);
+      const tokenGatewayUrl = inspected.ok ? inspected.token.raw.gatewayUrl || null : null;
+      if (
+        isTestnetOrLocalMint({
+          fedId: parsedTip.fedId,
+          url: parsedTip.fedUrl ?? tokenGatewayUrl,
+        })
+      ) {
+        return { accepted: false, duplicate: false, reason: 'Testnet or local development mint tip ignored.' };
+      }
+    }
+
     const eventId = event.id.toLowerCase();
     const pubkey = event.pubkey.toLowerCase();
     const createdAt = Math.floor(event.created_at);
@@ -1059,11 +1284,14 @@ export class NostrStore {
     const parsed = parseKind0MetadataEvent(event);
     if (!parsed) return;
 
-    // Record any advertised legacy SQIsign pubkey + mints in our historical key registry even if
-    // a newer kind:0 from another client later dropped the scruple_pk field.
+    // Only record legacy kind:0 tip credentials when at least one valid mainnet mint is advertised
     let recordedHistoricalKey = false;
-    if (parsed.legacyScruplePk) {
-      this.recordKnownRecipientKey(parsed.pubkey, parsed.legacyScruplePk, 'kind0', parsed.updatedAt);
+    const validLegacyPk =
+      parsed.legacyScruplePk && parsed.legacyScrupleMints.length > 0
+        ? parsed.legacyScruplePk
+        : null;
+    if (validLegacyPk) {
+      this.recordKnownRecipientKey(parsed.pubkey, validLegacyPk, 'kind0', parsed.updatedAt);
       recordedHistoricalKey = true;
       for (const mint of parsed.legacyScrupleMints) {
         this.recordKnownRecipientMint(parsed.pubkey, mint.fedId, mint.url, parsed.updatedAt);
@@ -1111,8 +1339,8 @@ export class NostrStore {
         parsed.banner,
         parsed.nip05,
         parsed.lud16,
-        parsed.legacyScruplePk,
-        JSON.stringify(parsed.legacyScrupleMints),
+        validLegacyPk,
+        JSON.stringify(validLegacyPk ? parsed.legacyScrupleMints : []),
         parsed.eventId,
         parsed.updatedAt,
         now,

@@ -604,6 +604,51 @@ describe('Scruple Nostr Dashboard Store, Inbox-Aware Indexer & HTTP API', () => 
       .get('wss://relay.primal.net') as { status: string };
     expect(relayRow.status).toBe('connected');
 
+    // 6. Testnet and local devnet tips & mints are strictly rejected on ingest
+    const TESTNET_FED = 'b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f';
+    const lockDesc = encodeP2pkLockDescriptor({ receiverPkHex: ALICE_SQISIGN_PK, locktime: 0n });
+    const testnetToken = encodeScashToken({
+      fedId: TESTNET_FED,
+      gatewayUrl: 'https://testmint.scruple.money',
+      notes: [{ treeId: 0, leafIndex: 1, amount: 50_000_000n, secret: new Uint8Array(32).fill(8), lockDesc }],
+    });
+    const testnetTip = finalizeEvent(
+      {
+        kind: SCRUPLE_TIP_KIND,
+        created_at: now - 30,
+        tags: [
+          ['scash', testnetToken],
+          ['p', alicePk],
+          ['u', TESTNET_FED, 'https://testmint.scruple.money'],
+        ],
+        content: 'Testnet tip should be dropped',
+      },
+      bobSk,
+    );
+    const testnetRes = store.ingestEvent(testnetTip, 'wss://relay.primal.net');
+    expect(testnetRes.accepted).toBe(false);
+
+    const localToken = encodeScashToken({
+      fedId: '11'.repeat(32),
+      gatewayUrl: 'http://127.0.0.1:39149',
+      notes: [{ treeId: 0, leafIndex: 2, amount: 99_000n, secret: new Uint8Array(32).fill(9), lockDesc }],
+    });
+    const localTip = finalizeEvent(
+      {
+        kind: SCRUPLE_TIP_KIND,
+        created_at: now - 25,
+        tags: [
+          ['scash', localToken],
+          ['p', alicePk],
+          ['u', '11'.repeat(32)], // no URL in tag — caught via decoded token gatewayUrl!
+        ],
+        content: '',
+      },
+      bobSk,
+    );
+    const localRes = store.ingestEvent(localTip, 'wss://relay.primal.net');
+    expect(localRes.accepted).toBe(false);
+
     db.close();
   });
 });

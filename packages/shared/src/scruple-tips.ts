@@ -245,15 +245,65 @@ export function parseSqisignPubkey(raw: unknown): string | null {
   return clean;
 }
 
-/** Validate a SIP-0002 mint gateway URL (https:// or .onion). */
+/** Known Scruple testnet & local devnet federation IDs excluded from mainnet tracking. */
+export const KNOWN_TESTNET_FEDERATION_IDS: ReadonlySet<string> = new Set([
+  'b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f', // testmint.scruple.money
+  'fb6ad303b4a401a293c90c922315918c139ad1cd8506509170921c63ef931ca3', // testmint.scruple.money (legacy)
+  'fa40c88c779fbf7f9336b9925d319a9ad68948002fd0295b581447558ace7576', // local devnet test harness
+  'ba25bbd01c57d5a27381addf6a678af596b3506bfc16d877efd68e18889ea317', // local devnet test harness
+]);
+
+const NON_MAINNET_MINT_HOST_RE =
+  /^(?:test|testnet|testmint|devnet|devmint|regtest|staging|sandbox)[.-]|(?:\.|-)test(?:net|mint)?\.|(?:\.|-)dev(?:net|mint)?\.|(?:\.|-)regtest\./i;
+
+const PRIVATE_OR_LOCAL_HOST_RE =
+  /^(?:localhost|0\.0\.0\.0|::1|\[::1\]|127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[0-1])\.)|\.(?:local|internal|localhost)$/i;
+
+/** Returns true if a mint federation ID or gateway URL belongs to testnet, devnet, or localhost. */
+export function isTestnetOrLocalMint(input: {
+  fedId?: string | null;
+  url?: string | null;
+}): boolean {
+  const fed = typeof input.fedId === 'string' ? input.fedId.trim().toLowerCase() : '';
+  if (fed && KNOWN_TESTNET_FEDERATION_IDS.has(fed)) return true;
+
+  const rawUrl = typeof input.url === 'string' ? input.url.trim() : '';
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (!host) return true;
+    if (PRIVATE_OR_LOCAL_HOST_RE.test(host) || /^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+      return true;
+    }
+    if (NON_MAINNET_MINT_HOST_RE.test(host)) {
+      return true;
+    }
+    if (/^\/(?:testnet|devnet|regtest)(?:\/|$)/i.test(parsed.pathname)) {
+      return true;
+    }
+    if (parsed.protocol === 'http:' && !host.endsWith('.onion')) {
+      return true;
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** Validate a mainnet SIP-0002 mint gateway URL (public https:// or .onion; rejects testnet/devnet/local). */
 export function isValidScrupleMintUrl(raw: unknown): raw is string {
   if (typeof raw !== 'string') return false;
   const url = raw.trim().replace(/\/+$/, '');
   if (!url) return false;
+  if (isTestnetOrLocalMint({ url })) return false;
   if (url.startsWith('https://')) {
     try {
       const parsed = new URL(url);
-      return parsed.protocol === 'https:' && parsed.hostname.length > 0;
+      return parsed.protocol === 'https:' && parsed.hostname.includes('.');
     } catch {
       return false;
     }
@@ -554,7 +604,12 @@ export function parseScrupleTipConfigEvent(event: NostrEvent): ScrupleTipConfig 
     } else if (key === 'mint' && tag.length >= 3) {
       const fedId = typeof tag[1] === 'string' ? tag[1].trim().toLowerCase() : '';
       const url = typeof tag[2] === 'string' ? tag[2].trim().replace(/\/+$/, '') : '';
-      if (fedId.length === 64 && HEX_LOWER_RE.test(fedId) && isValidScrupleMintUrl(url)) {
+      if (
+        fedId.length === 64 &&
+        HEX_LOWER_RE.test(fedId) &&
+        isValidScrupleMintUrl(url) &&
+        !isTestnetOrLocalMint({ fedId, url })
+      ) {
         if (!mintSeen.has(fedId)) {
           mintSeen.add(fedId);
           mints.push({ fedId, url });
@@ -612,7 +667,12 @@ export function parseKind0MetadataEvent(event: NostrEvent): ParsedKind0Metadata 
       const rec = item as Record<string, unknown>;
       const fedId = typeof rec.fed_id === 'string' ? rec.fed_id.trim().toLowerCase() : '';
       const url = typeof rec.url === 'string' ? rec.url.trim().replace(/\/+$/, '') : '';
-      if (fedId.length === 64 && HEX_LOWER_RE.test(fedId) && isValidScrupleMintUrl(url)) {
+      if (
+        fedId.length === 64 &&
+        HEX_LOWER_RE.test(fedId) &&
+        isValidScrupleMintUrl(url) &&
+        !isTestnetOrLocalMint({ fedId, url })
+      ) {
         if (!mintSeen.has(fedId)) {
           mintSeen.add(fedId);
           legacyScrupleMints.push({ fedId, url });
@@ -750,6 +810,7 @@ export function parseScrupleTipEvent(event: NostrEvent): ParsedScrupleTip | null
   }
 
   if (!token || !recipientPubkey || !fedId) return null;
+  if (isTestnetOrLocalMint({ fedId, url: fedUrl })) return null;
 
   return {
     eventId: event.id,
@@ -1041,6 +1102,14 @@ export function extractStegoPeanutTokens(text: string): DecodedPeanutToken[] {
     if (!candidate.startsWith('scashA') || seenTokens.has(candidate)) return;
     const inspected = inspectScashToken(candidate);
     if (!inspected.ok) return;
+    if (
+      isTestnetOrLocalMint({
+        fedId: inspected.token.raw.fedId,
+        url: inspected.token.raw.gatewayUrl || null,
+      })
+    ) {
+      return;
+    }
     seenTokens.add(candidate);
     const total = inspected.token.totalAmountGrains;
     const amountGrains =
