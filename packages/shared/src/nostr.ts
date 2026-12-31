@@ -2,6 +2,7 @@ import { nip19 } from 'nostr-tools';
 
 export const NOSTR_KINDS = {
   METADATA: 0,
+  TEXT_NOTE: 1,
   DELETION: 5,
   REACTION: 7,
   FORUM_TOPIC: 11,
@@ -11,6 +12,8 @@ export const NOSTR_KINDS = {
   FORUM_REPLY: 1111,
   TRADE_STEP: 1410,
   SCRUPLE_TIP: 9322,
+  RELAY_LIST: 10002,
+  SCRUPLE_TIP_CONFIG: 10022,
   AUTH: 22242,
   TRADE_ORDER: 38383,
   TRADE_RECEIPT: 38384,

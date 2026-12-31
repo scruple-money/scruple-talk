@@ -39,6 +39,23 @@ import {
   LinkPreviewService,
   type LinkPreviewServiceOptions,
 } from './link-preview.js';
+import {
+  isSafePublicRelayUrl,
+  NostrStore,
+  openNostrDatabase,
+  type IngestEventOptions,
+  type IngestEventResult,
+  type RelayCoveragePlan,
+} from './nostr-db.js';
+import {
+  createNostrHttpHandler,
+  type NostrHttpHandlerOptions,
+} from './nostr-http.js';
+import {
+  NostrIndexer,
+  type NostrIndexerOptions,
+  type NostrIndexerStreamEvent,
+} from './nostr-indexer.js';
 
 export {
   AnalyticsService,
@@ -70,6 +87,23 @@ export {
   type LinkPreviewHttpHandlerOptions,
   type LinkPreviewServiceOptions,
 } from './link-preview.js';
+export {
+  isSafePublicRelayUrl,
+  NostrStore,
+  openNostrDatabase,
+  type IngestEventOptions,
+  type IngestEventResult,
+  type RelayCoveragePlan,
+} from './nostr-db.js';
+export {
+  createNostrHttpHandler,
+  type NostrHttpHandlerOptions,
+} from './nostr-http.js';
+export {
+  NostrIndexer,
+  type NostrIndexerOptions,
+  type NostrIndexerStreamEvent,
+} from './nostr-indexer.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -360,11 +394,18 @@ export interface ScrupleTalkServerOptions {
     rateLimitMax?: number;
     rateLimitWindowMs?: number;
   };
+  nostrDbPath?: string;
+  nostrDb?: DatabaseSync;
+  startNostrIndexer?: boolean;
+  nostrIndexerOptions?: NostrIndexerOptions;
 }
 
 export interface ScrupleTalkServerInstance {
   httpServer: HttpServer;
   db: DatabaseSync;
+  nostrDb: DatabaseSync;
+  nostrStore: NostrStore;
+  nostrIndexer: NostrIndexer;
   payment: PaymentModule;
   relay: RelayModule;
   blossom: BlossomModule | null;
@@ -396,6 +437,31 @@ export async function createScrupleTalkServer(
 
   const ownsDb = !options.db;
   const db = options.db ?? openDatabase(dbPath);
+
+  const defaultNostrDbPath =
+    dbPath === ':memory:' || dbPath.startsWith('file::memory:')
+      ? ':memory:'
+      : resolve(dirname(dbPath), 'scruple-nostr.sqlite');
+  const nostrDbPath =
+    options.nostrDbPath ?? env.NOSTR_DATABASE_PATH?.trim() ?? defaultNostrDbPath;
+  const ownsNostrDb = !options.nostrDb;
+  const nostrDb = options.nostrDb ?? openNostrDatabase(nostrDbPath);
+
+  const extraNostrSeedRelays = parseCommaList(env.NOSTR_EXTRA_SEED_RELAYS);
+  const nostrStore = new NostrStore(nostrDb, {
+    allowLoopbackRelays: options.nostrIndexerOptions?.allowLoopbackRelays ?? false,
+    extraSeedRelays: extraNostrSeedRelays,
+  });
+  const nostrIndexer = new NostrIndexer(nostrStore, {
+    sweepIntervalSec: parseIntOrDefault(env.NOSTR_SWEEP_INTERVAL_SEC, 120),
+    searchIntervalSec: parseIntOrDefault(env.NOSTR_SEARCH_INTERVAL_SEC, 600),
+    maxLiveRelays: parseIntOrDefault(env.NOSTR_MAX_LIVE_RELAYS, 8),
+    ...options.nostrIndexerOptions,
+  });
+  const nostrHttpHandler = createNostrHttpHandler({
+    store: nostrStore,
+    indexer: nostrIndexer,
+  });
 
   let activeRequestHandler: (req: IncomingMessage, res: ServerResponse) => Promise<void> = async (
     _req,
@@ -636,6 +702,10 @@ export async function createScrupleTalkServer(
     if (await linkPreviewHttpHandler(req, res)) {
       return;
     }
+    // (c2) Public Scruple Nostr Dashboard, Tip Analytics & Mini-Client API (`/api/nostr/*`)
+    if (await nostrHttpHandler(req, res)) {
+      return;
+    }
     // (d) Payment & config REST API (`/api/*`)
     if (await payment.router(req, res)) {
       return;
@@ -654,16 +724,27 @@ export async function createScrupleTalkServer(
     payment.start();
   }
 
+  const nostrIndexerEnvEnabled = parseBooleanFlag(env.NOSTR_INDEXER_ENABLED) ?? true;
+  const shouldStartNostrIndexer =
+    options.startNostrIndexer ?? ((options.startPoller ?? true) && nostrIndexerEnvEnabled);
+  if (shouldStartNostrIndexer) {
+    nostrIndexer.start();
+  }
+
   let closed = false;
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
+    nostrIndexer.stop();
     blossom?.close();
     payment.stop();
     await relay.close();
     await new Promise<void>((resolveClose, rejectClose) => {
       httpServer.close((err) => (err ? rejectClose(err) : resolveClose()));
     });
+    if (ownsNostrDb) {
+      nostrDb.close();
+    }
     if (ownsDb) {
       db.close();
     }
@@ -672,6 +753,9 @@ export async function createScrupleTalkServer(
   return {
     httpServer,
     db,
+    nostrDb,
+    nostrStore,
+    nostrIndexer,
     payment,
     relay,
     blossom,

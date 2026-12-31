@@ -6,6 +6,7 @@ import {
   pubkeyToNpub,
   SCRUPLE_SYMBOL,
   truncateNpub,
+  type NostrProfileDetailDTO,
   type ParsedReaction,
   type ParsedReply,
   type ParsedTopic,
@@ -23,6 +24,7 @@ import {
   formatRelativeTime,
 } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
+import { fetchNostrProfileDetail } from '../lib/nostr-api';
 import { buildTopicPostPath } from '../lib/routes';
 import { useAuth } from '../state/AuthContext';
 import { useConfig } from '../state/ConfigContext';
@@ -151,6 +153,25 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 
   const profile = useProfile(pubkey);
   const [copiedNpub, setCopiedNpub] = useState(false);
+  const [nostrDetail, setNostrDetail] = useState<NostrProfileDetailDTO | null>(null);
+
+  useEffect(() => {
+    if (!pubkey || !isWhitelistedConnected) {
+      setNostrDetail(null);
+      return;
+    }
+    let cancelled = false;
+    fetchNostrProfileDetail(pubkey, { viewerPubkey })
+      .then((data) => {
+        if (!cancelled) setNostrDetail(data);
+      })
+      .catch(() => {
+        if (!cancelled) setNostrDetail(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pubkey, isWhitelistedConnected, viewerPubkey]);
 
   const topicsByIdRef = useRef(topicsById);
   topicsByIdRef.current = topicsById;
@@ -449,6 +470,29 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                   <TraderBadge pubkey={pubkey} stats={traderStats} />
                 </div>
               )}
+            {nostrDetail?.tipConfig && (
+              <div style={{ marginTop: '0.5rem', display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className="badge badge-olive">
+                  <span className="glyph">{SCRUPLE_SYMBOL}</span> SCRUPLE TIPS ENABLED ({nostrDetail.tipConfig.source})
+                </span>
+                {nostrDetail.stats.receivedGrains > 0 && (
+                  <span className="badge badge-rust mono tabular">
+                    {formatXslFromGrains(nostrDetail.stats.receivedGrains)} {SCRUPLE_SYMBOL} RECEIVED
+                  </span>
+                )}
+                <a
+                  href={`/nostr/u/${npub}`}
+                  className="mono-micro"
+                  style={{ color: 'var(--rust)' }}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigate(`/nostr/u/${npub}`);
+                  }}
+                >
+                  PUBLIC NOSTR LEDGER →
+                </a>
+              </div>
+            )}
             {profile?.about && (
               <ProfileAbout about={profile.about} resetKey={pubkey} onNavigate={onNavigate} />
             )}

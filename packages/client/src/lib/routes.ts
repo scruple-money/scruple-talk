@@ -2,6 +2,9 @@ export type RouteMatch =
   | { view: 'index' }
   | { view: 'latest' }
   | { view: 'leaderboards' }
+  | { view: 'nostr'; tab: 'overview' | 'feed' | 'directory' | 'tips' | 'relays' }
+  | { view: 'nostr-thread'; eventId: string }
+  | { view: 'nostr-profile'; pubkeyParam: string }
   | { view: 'access' }
   | { view: 'trade'; orderId?: string; tradeId?: string; tab?: 'book' | 'my-trades' | 'recent' }
   | { view: 'category'; slug: string }
@@ -75,9 +78,12 @@ export function buildTopicPostUrl(
 
 export function readCurrentLocation(): string {
   if (typeof window === 'undefined') return '/';
-  const { pathname, search, hash } = window.location;
+  const { hostname, pathname, search, hash } = window.location;
   if (hash === '#pay' || hash === '#/access') {
     return '/access';
+  }
+  if ((pathname === '/' || pathname === '') && hostname.toLowerCase().startsWith('nostr.')) {
+    return '/nostr';
   }
   return `${pathname || '/'}${search || ''}${hash || ''}`;
 }
@@ -99,6 +105,19 @@ export function matchRoute(locationStr: string): RouteMatch {
   if (clean === '/' || clean === '/forums') return { view: 'index' };
   if (clean === '/latest') return { view: 'latest' };
   if (clean === '/leaderboards' || clean === '/leaderboard') return { view: 'leaderboards' };
+  if (clean === '/nostr') return { view: 'nostr', tab: 'overview' };
+  if (clean === '/nostr/feed') return { view: 'nostr', tab: 'feed' };
+  if (clean === '/nostr/directory') return { view: 'nostr', tab: 'directory' };
+  if (clean === '/nostr/tips') return { view: 'nostr', tab: 'tips' };
+  if (clean === '/nostr/relays') return { view: 'nostr', tab: 'relays' };
+  const nostrThreadMatch = clean.match(/^\/nostr\/thread\/([^/]+)$/);
+  if (nostrThreadMatch) {
+    return { view: 'nostr-thread', eventId: safeDecode(nostrThreadMatch[1]) };
+  }
+  const nostrProfileMatch = clean.match(/^\/nostr\/(?:u|p)\/([^/]+)$/);
+  if (nostrProfileMatch) {
+    return { view: 'nostr-profile', pubkeyParam: safeDecode(nostrProfileMatch[1]) };
+  }
   if (clean === '/access' || clean === '/pay') return { view: 'access' };
 
   if (clean === '/trade' || clean.startsWith('/trade/')) {

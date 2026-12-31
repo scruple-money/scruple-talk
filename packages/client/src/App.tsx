@@ -9,6 +9,9 @@ import { ForumIndexPage } from './pages/ForumIndexPage';
 import { LatestTopicsPage } from './pages/LatestTopicsPage';
 import { LeaderboardPage } from './pages/LeaderboardPage';
 import { MessagesPage } from './pages/MessagesPage';
+import { NostrDashboardPage } from './pages/NostrDashboardPage';
+import { NostrProfilePage } from './pages/NostrProfilePage';
+import { NostrThreadPage } from './pages/NostrThreadPage';
 import { PaywallPage } from './pages/PaywallPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { TopicPage } from './pages/TopicPage';
@@ -97,6 +100,30 @@ const AppShell: React.FC = () => {
 
         {route.view === 'leaderboards' && (
           <LeaderboardPage
+            onNavigate={navigate}
+            onOpenAuth={() => setAuthModalOpen(true)}
+          />
+        )}
+
+        {route.view === 'nostr' && (
+          <NostrDashboardPage
+            initialTab={route.tab}
+            onNavigate={navigate}
+            onOpenAuth={() => setAuthModalOpen(true)}
+          />
+        )}
+
+        {route.view === 'nostr-thread' && (
+          <NostrThreadPage
+            eventId={route.eventId}
+            onNavigate={navigate}
+            onOpenAuth={() => setAuthModalOpen(true)}
+          />
+        )}
+
+        {route.view === 'nostr-profile' && (
+          <NostrProfilePage
+            pubkeyParam={route.pubkeyParam}
             onNavigate={navigate}
             onOpenAuth={() => setAuthModalOpen(true)}
           />

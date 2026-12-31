@@ -101,6 +101,8 @@ export const Header: React.FC<HeaderProps> = ({
     currentPath === '/trade' || currentPath.startsWith('/trade/');
   const isLeaderboardsActive =
     currentPath === '/leaderboards' || currentPath === '/leaderboard';
+  const isNostrActive =
+    currentPath === '/nostr' || currentPath.startsWith('/nostr/');
   const isMessagesActive =
     currentPath === '/messages' || currentPath.startsWith('/messages/');
 
@@ -159,6 +161,14 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={(e) => navClick(e, '/leaderboards')}
           >
             LEADERBOARDS
+          </a>
+          <a
+            href="/nostr"
+            className={`nav-link ${isNostrActive ? 'active' : ''}`}
+            data-testid="nav-nostr-link"
+            onClick={(e) => navClick(e, '/nostr')}
+          >
+            NOSTR
           </a>
           {isLoggedIn && (
             <a
@@ -498,13 +508,22 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="idx">04</span>
               <span className="label">Leaderboards</span>
             </a>
+            <a
+              href="/nostr"
+              className="mobile-nav-link"
+              data-testid="mobile-nav-nostr-link"
+              onClick={(e) => navClick(e, '/nostr')}
+            >
+              <span className="idx">05</span>
+              <span className="label">Nostr Dashboard</span>
+            </a>
             {isLoggedIn && (
               <a
                 href="/messages"
                 className="mobile-nav-link"
                 onClick={(e) => navClick(e, '/messages')}
               >
-                <span className="idx">05</span>
+                <span className="idx">06</span>
                 <span className="label">
                   Messages
                   {totalUnreadDms > 0 && (
@@ -516,7 +535,7 @@ export const Header: React.FC<HeaderProps> = ({
               </a>
             )}
             <a href="/access" className="mobile-nav-link" onClick={(e) => navClick(e, '/access')}>
-              <span className="idx">{isLoggedIn ? '06' : '05'}</span>
+              <span className="idx">{isLoggedIn ? '07' : '06'}</span>
               <span className="label">Admission &amp; Whitelist</span>
             </a>
           </div>

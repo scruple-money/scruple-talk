@@ -16,6 +16,7 @@ import './styles/global.css';
 import './styles/forum.css';
 import './styles/messages.css';
 import './styles/trade.css';
+import './styles/nostr.css';
 
 import { App } from './App';
 

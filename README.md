@@ -8,6 +8,7 @@
 - **NIP-70 Protected Events Only:** Every event published to the relay MUST contain the `["-"]` tag and be published directly by its authenticated author (`blocked: only protected events ("-" tag) are accepted`).
 - **Forum Client:** Styled faithfully after `scruple.money` (warm rag paper, Instrument Serif / Newsreader / JetBrains Mono / `℈` glyph, 0px architectural ledger rules), supporting **NIP-07** browser extensions and **NIP-46 `bunker://`** remote signers, NIP-7D topics (`kind: 11`), NIP-22 replies (`kind: 1111`), NIP-25 emoji reactions (`kind: 7`) with reactor avatars inside each reaction pill, NIP-09 deletions (`kind: 5`), safe inline images/videos/markdown/code/mentions, external `kind: 0` profile hydration from public relays, per-author post-count badges beside every name, and user profile pages (`/u/<pubkey>`) listing each member's posts and the posts they reacted to.
 - **Blossom Media Server (`BUD-01` / `BUD-02` / `BUD-11` / `BUD-12`):** Whitelisted members can upload images and videos through the forum composer. Uploads are authorized with signed `kind: 24242` tokens, stored under `BLOSSOM_STORAGE_DIR`, served from `/media` with HTTP range support for video playback, and advertised to Nostr clients through the NIP-11 `blossom_url` extension and a `kind: 10063` Blossom server list event.
+- **Public Scruple Nostr Dashboard & Mini-Client (`/nostr`):** Persistent SQLite archive (`scruple-nostr.sqlite`) and inbox-aware relay indexer tracking Scruple discourse (`kind: 1` & `kind: 1111`), tip-enabled accounts (`kind: 10022` + legacy `kind: 0` `scruple_pk`), and cryptographically verified `kind: 9322` Scruple Tips (strict SIP-0002 `scashA…` P2PK decoding, note commitment `cm` deduplication, SIP-0002 §3.7 `salt` attribution verification, and pre-aggregated hourly/daily rollups across 24H / 7D / 30D / 90D / 1Y / All Time). Automatically discovers and sweeps users' personal inbox relays (`kind: 10022` `relay` + NIP-65 `kind: 10002` `read`) with per-relay persistent cursors, and lets signed-in users react (`kind: 7`), post (`kind: 1`), and reply using both NIP-10 (`kind: 1`) and NIP-22 (`kind: 1111`). Pointing `nostr.scruple.money` at the same server lands directly on `/nostr`.
 
 ---
 
@@ -158,6 +159,11 @@ See [`.env.example`](./.env.example) for the complete annotated list. Key variab
 | `BLOSSOM_ALLOWED_MIME_TYPES` | `image/,video/` | Comma-separated accepted MIME prefixes or exact types |
 | `BLOSSOM_REQUIRE_WHITELIST` | `true` | Gate uploads on the same 5,000-grain whitelist as the relay |
 | `BLOSSOM_ADMIN_PUBKEYS` | `""` | Optional comma-separated pubkeys allowed to delete any blob |
+| `NOSTR_INDEXER_ENABLED` | `true` | Enable the background inbox-aware public Nostr indexer (`/nostr`) |
+| `NOSTR_DATABASE_PATH` | `./data/scruple-nostr.sqlite` | Dedicated SQLite WAL database for the public Nostr archive & tip rollups |
+| `NOSTR_SWEEP_INTERVAL_SEC` | `120` | Incremental relay sweep interval in seconds (cursor-based `since`) |
+| `NOSTR_SEARCH_INTERVAL_SEC` | `600` | NIP-50 search discovery sweep interval in seconds |
+| `NOSTR_MAX_LIVE_RELAYS` | `8` | Maximum persistent live WebSocket relay subscriptions |
 
 ---
 

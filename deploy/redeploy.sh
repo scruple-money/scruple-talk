@@ -33,6 +33,8 @@ set_env() {
 
 set_env BLOSSOM_STORAGE_DIR /var/lib/scruple-talk/blossom
 set_env BLOSSOM_PUBLIC_URL https://talk.scruple.money/media
+set_env NOSTR_INDEXER_ENABLED true
+set_env NOSTR_DATABASE_PATH /var/lib/scruple-talk/scruple-nostr.sqlite
 
 # SIP-0002 mainnet eCash admission via https://scruple.grownostr.org.
 # Testnet eCash admission is disabled.
@@ -99,6 +101,10 @@ curl -fsS http://127.0.0.1:3001/api/config | jq -e '
   (.ecash.mints | all(.network == "mainnet"))
 ' >/dev/null
 echo "eCash config verified: $(curl -fsS http://127.0.0.1:3001/api/config | jq -c '.ecash')"
+curl -fsS http://127.0.0.1:3001/api/nostr/overview?period=30d | jq -e '
+  (.indexer.running == true)
+' >/dev/null
+echo "Nostr dashboard verified: $(curl -fsS http://127.0.0.1:3001/api/nostr/overview?period=30d | jq -c '.indexer')"
 REMOTE
 
 echo "Deployed to CT $CTID; https://talk.scruple.money"

@@ -35,6 +35,15 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
             FORUMS
           </a>
           <a
+            href="/nostr"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('/nostr');
+            }}
+          >
+            NOSTR DASHBOARD
+          </a>
+          <a
             href="/access"
             onClick={(e) => {
               e.preventDefault();
