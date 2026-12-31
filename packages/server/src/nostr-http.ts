@@ -32,13 +32,23 @@ const ALLOWED_INGEST_KINDS = new Set<number>([
   SCRUPLE_TIP_CONFIG_KIND,
 ]);
 
-function sendJson(res: ServerResponse, statusCode: number, body: unknown, cacheControl = 'no-cache'): void {
+function sendJson(
+  res: ServerResponse,
+  statusCode: number,
+  body: unknown,
+  cacheControl = 'no-store',
+  headOnly = false,
+): void {
   const payload = JSON.stringify(body);
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Length', Buffer.byteLength(payload, 'utf8'));
   res.setHeader('Cache-Control', cacheControl);
-  res.end(payload);
+  if (headOnly) {
+    res.end();
+  } else {
+    res.end(payload);
+  }
 }
 
 function sendError(res: ServerResponse, statusCode: number, error: string, message: string): void {
@@ -104,6 +114,8 @@ export function createNostrHttpHandler(options: NostrHttpHandlerOptions): HttpHa
 
     const query = parsedUrl.searchParams;
     const viewerPubkey = normalizePubkey(query.get('viewer') ?? '');
+    const isReadMethod = method === 'GET' || method === 'HEAD';
+    const headOnly = method === 'HEAD';
 
     // GET /api/nostr/stream (Server-Sent Events for live tip & feed pulses)
     if (pathname === '/api/nostr/stream' && method === 'GET') {
@@ -136,7 +148,7 @@ export function createNostrHttpHandler(options: NostrHttpHandlerOptions): HttpHa
     }
 
     // GET /api/nostr/overview?period=30d&fedId=...
-    if (pathname === '/api/nostr/overview' && method === 'GET') {
+    if (pathname === '/api/nostr/overview' && isReadMethod) {
       const period = normalizeTipPeriod(query.get('period'));
       const fedId = query.get('fedId');
       const stats = store.getTipStats(period, undefined, fedId);
@@ -176,20 +188,20 @@ export function createNostrHttpHandler(options: NostrHttpHandlerOptions): HttpHa
         recentlyEnabled: recentlyEnabled.entries,
         profiles: mergedProfiles,
       };
-      sendJson(res, 200, dto);
+      sendJson(res, 200, dto, 'no-store', headOnly);
       return true;
     }
 
     // GET /api/nostr/stats?period=24h|7d|30d|90d|1y|all&fedId=...
-    if (pathname === '/api/nostr/stats' && method === 'GET') {
+    if (pathname === '/api/nostr/stats' && isReadMethod) {
       const period = normalizeTipPeriod(query.get('period'));
       const fedId = query.get('fedId');
-      sendJson(res, 200, store.getTipStats(period, undefined, fedId));
+      sendJson(res, 200, store.getTipStats(period, undefined, fedId), 'no-store', headOnly);
       return true;
     }
 
     // GET /api/nostr/feed
-    if (pathname === '/api/nostr/feed' && method === 'GET') {
+    if (pathname === '/api/nostr/feed' && isReadMethod) {
       const dto = store.getFeed({
         filter: query.get('filter') ?? 'all',
         sort: query.get('sort') ?? 'recent',
@@ -198,34 +210,34 @@ export function createNostrHttpHandler(options: NostrHttpHandlerOptions): HttpHa
         offset: parseIntParam(query.get('offset'), 0),
         viewerPubkey,
       });
-      sendJson(res, 200, dto);
+      sendJson(res, 200, dto, 'no-store', headOnly);
       return true;
     }
 
     // GET /api/nostr/thread/:id
     const threadMatch = pathname.match(/^\/api\/nostr\/thread\/([0-9a-fA-F]{64})$/);
-    if (threadMatch && method === 'GET') {
+    if (threadMatch && isReadMethod) {
       const eventId = threadMatch[1].toLowerCase();
       let hydratedFromRelays = false;
-      if (query.get('refresh') === '1') {
+      if (!headOnly && query.get('refresh') === '1') {
         hydratedFromRelays = await indexer.hydrateThread(eventId);
       }
       const thread = store.getThread(eventId, viewerPubkey);
       // If root isn't in local DB yet, try a one-time rate-limited fetch automatically
-      if (!thread.root && !hydratedFromRelays) {
+      if (!headOnly && !thread.root && !hydratedFromRelays) {
         hydratedFromRelays = await indexer.hydrateThread(eventId);
         const refreshed = store.getThread(eventId, viewerPubkey);
         const dto: NostrThreadResponseDTO = { ...refreshed, hydratedFromRelays };
-        sendJson(res, 200, dto);
+        sendJson(res, 200, dto, 'no-store', headOnly);
         return true;
       }
       const dto: NostrThreadResponseDTO = { ...thread, hydratedFromRelays };
-      sendJson(res, 200, dto);
+      sendJson(res, 200, dto, 'no-store', headOnly);
       return true;
     }
 
     // GET /api/nostr/directory
-    if (pathname === '/api/nostr/directory' && method === 'GET') {
+    if (pathname === '/api/nostr/directory' && isReadMethod) {
       const dto = store.getDirectory({
         search: query.get('q') ?? '',
         source: query.get('source') ?? 'all',
@@ -234,7 +246,7 @@ export function createNostrHttpHandler(options: NostrHttpHandlerOptions): HttpHa
         limit: parseIntParam(query.get('limit'), 60),
         offset: parseIntParam(query.get('offset'), 0),
       });
-      sendJson(res, 200, dto);
+      sendJson(res, 200, dto, 'no-store', headOnly);
       return true;
     }
 
@@ -264,7 +276,7 @@ export function createNostrHttpHandler(options: NostrHttpHandlerOptions): HttpHa
     }
 
     // GET /api/nostr/tips
-    if (pathname === '/api/nostr/tips' && method === 'GET') {
+    if (pathname === '/api/nostr/tips' && isReadMethod) {
       const dto = store.getTipLedger({
         period: query.get('period') ?? 'all',
         status: query.get('status') ?? 'all',
@@ -273,30 +285,30 @@ export function createNostrHttpHandler(options: NostrHttpHandlerOptions): HttpHa
         limit: parseIntParam(query.get('limit'), 40),
         offset: parseIntParam(query.get('offset'), 0),
       });
-      sendJson(res, 200, dto);
+      sendJson(res, 200, dto, 'no-store', headOnly);
       return true;
     }
 
     // GET /api/nostr/profile/:pubkey
     const profileMatch = pathname.match(/^\/api\/nostr\/profile\/([^/]+)$/);
-    if (profileMatch && method === 'GET') {
+    if (profileMatch && isReadMethod) {
       const rawParam = decodeURIComponent(profileMatch[1]);
       const pk = normalizePubkey(rawParam);
       if (!pk) {
         sendError(res, 400, 'invalid_pubkey', 'Invalid Nostr pubkey or npub.');
         return true;
       }
-      if (query.get('refresh') === '1') {
+      if (!headOnly && query.get('refresh') === '1') {
         await indexer.lookupAndIndexPubkey(pk);
       }
       const detail = store.getProfileDetail(pk, viewerPubkey);
-      sendJson(res, 200, detail);
+      sendJson(res, 200, detail, 'no-store', headOnly);
       return true;
     }
 
     // GET /api/nostr/relays
-    if (pathname === '/api/nostr/relays' && method === 'GET') {
-      sendJson(res, 200, indexer.getRelaysSnapshot());
+    if (pathname === '/api/nostr/relays' && isReadMethod) {
+      sendJson(res, 200, indexer.getRelaysSnapshot(), 'no-store', headOnly);
       return true;
     }
 

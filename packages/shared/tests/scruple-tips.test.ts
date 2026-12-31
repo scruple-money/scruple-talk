@@ -10,6 +10,8 @@ import {
   deriveContextNoteSecret,
   encodeP2pkLockDescriptor,
   encodeScashToken,
+  encodeStegoPeanut,
+  extractStegoPeanutTokens,
   inspectScashToken,
   matchScrupleDiscourse,
   parseKind0MetadataEvent,
@@ -17,8 +19,10 @@ import {
   parsePublicThreadReply,
   parseScrupleTipConfigEvent,
   parseScrupleTipEvent,
+  safeExcerpt,
   SCRUPLE_TIP_CONFIG_KIND,
   SCRUPLE_TIP_KIND,
+  stripVariationSelectorPayloads,
   validateScrupleTipForObserver,
   verifyPublicNostrEvent,
   verifyScrupleTipSalt,
@@ -342,5 +346,69 @@ describe('Public Nostr kind:1 (NIP-10) & kind:1111 (NIP-22) threading + Scruple 
         content: 'Earning grains mining ℈ on RandomX!',
       }),
     ).toBe('content');
+  });
+
+  it('matches Scruple grains notes and decodes embedded steganographic peanuts while filtering diet/agri noise', () => {
+    const bearerToken = encodeScashToken({
+      fedId: FED_ID,
+      gatewayUrl: 'https://scruple.satoshirouter.com',
+      memo: 'Life changing grains!',
+      notes: [{ treeId: 0, leafIndex: 5, amount: 20_000n, secret: new Uint8Array(32).fill(9), lockDesc: null }],
+    });
+    const peanutNote = `Life-changjng grains! ${encodeStegoPeanut('🌾', bearerToken)}`;
+
+    // Decodes peanut cleanly and strips hidden payload without breaking emoji
+    const decoded = extractStegoPeanutTokens(peanutNote);
+    expect(decoded).toHaveLength(1);
+    expect(decoded[0].carrier).toBe('🌾');
+    expect(decoded[0].amountGrains).toBe(20_000);
+    expect(decoded[0].memo).toBe('Life changing grains!');
+    expect(decoded[0].isP2pkLocked).toBe(false);
+    expect(stripVariationSelectorPayloads(peanutNote)).toBe('Life-changjng grains! 🌾');
+    expect(safeExcerpt(peanutNote, 30)).toBe('Life-changjng grains! 🌾');
+
+    // Matches peanut note even without #scruple
+    expect(matchScrupleDiscourse({ kind: 1, tags: [], content: peanutNote })).toBe('content');
+
+    // Matches Scruple community grains phrases
+    expect(matchScrupleDiscourse({ kind: 1, tags: [], content: 'the grains must flow' })).toBe('content');
+    expect(matchScrupleDiscourse({ kind: 1, tags: [], content: 'Gm gather grains 🌾' })).toBe('content');
+    expect(matchScrupleDiscourse({ kind: 1, tags: [['t', 'grains']], content: 'Stacking some more today!' })).toBe('hashtag');
+    expect(
+      matchScrupleDiscourse(
+        { kind: 1, tags: [], content: 'Just got my first grains!' },
+        { authorIsTipEnabled: true },
+      ),
+    ).toBe('content');
+
+    // Rejects food, carnivore, whisky, and agriculture spam
+    expect(
+      matchScrupleDiscourse({
+        kind: 1,
+        tags: [['t', 'carnivore']],
+        content: 'Avoid seed oils and grains if you want better gut health.',
+      }),
+    ).toBeNull();
+    expect(
+      matchScrupleDiscourse({
+        kind: 1,
+        tags: [],
+        content: 'Global Post-Harvest Treatment Products Market for stored grains.',
+      }),
+    ).toBeNull();
+    expect(
+      matchScrupleDiscourse({
+        kind: 1,
+        tags: [['t', 'grains']],
+        content: 'Best whole grains bread recipe using organic wheat flour.',
+      }),
+    ).toBeNull();
+    expect(
+      matchScrupleDiscourse({
+        kind: 1,
+        tags: [],
+        content: 'Take that rumor with a grain of salt.',
+      }),
+    ).toBeNull();
   });
 });

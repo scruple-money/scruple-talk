@@ -3,6 +3,8 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  encodeScashToken,
+  encodeStegoPeanut,
   pubkeyToNpub,
   type NostrOverviewDTO,
   type NostrThreadResponseDTO,
@@ -299,6 +301,7 @@ vi.mock('../src/lib/nostr-api', () => ({
   subscribeNostrStream: vi.fn(() => () => {}),
 }));
 
+import { NostrNoteCard } from '../src/components/NostrNoteCard';
 import { NostrReplyComposer } from '../src/components/NostrReplyComposer';
 import { NostrDashboardPage } from '../src/pages/NostrDashboardPage';
 import { NostrThreadPage } from '../src/pages/NostrThreadPage';
@@ -423,5 +426,69 @@ describe('Scruple Nostr Dashboard routes, dual-kind composer, overview & thread 
     expect(replies[1].getAttribute('data-reply-kind')).toBe('1111');
     expect(container.textContent).toContain('Standard NIP-10 kind 1 reply');
     expect(container.textContent).toContain('Scoped NIP-22 kind 1111 comment');
+  });
+
+  it('decodes and displays embedded steganographic Scruple peanut tokens cleanly on NostrNoteCard', () => {
+    const token = encodeScashToken({
+      fedId: '9'.repeat(64),
+      gatewayUrl: 'https://scruple.satoshirouter.com',
+      memo: 'Life changing grains!',
+      notes: [{ treeId: 0, leafIndex: 2, amount: 20_000n, secret: new Uint8Array(32).fill(4), lockDesc: null }],
+    });
+    const content = `Life-changjng grains! ${encodeStegoPeanut('🌾', token)}\n\n#scruple`;
+
+    act(() => {
+      root.render(
+        React.createElement(NostrNoteCard, {
+          item: {
+            eventId: ROOT_ID,
+            pubkey: ALICE_PK,
+            kind: 1,
+            createdAt: 1798682534,
+            content,
+            rootId: null,
+            parentId: null,
+            isReply: false,
+            matchReason: 'hashtag',
+            replyCount: 0,
+            kind1ReplyCount: 0,
+            kind1111ReplyCount: 0,
+            reactionCount: 0,
+            tipCount: 1,
+            tipGrainsTotal: 10_000_000,
+            lastActivityAt: 1798682573,
+            tags: [['t', 'scruple']],
+            relayHint: 'wss://relay.snort.social',
+            reactions: [],
+            recentTips: [],
+          },
+          profiles: {
+            [ALICE_PK]: {
+              pubkey: ALICE_PK,
+              npub: pubkeyToNpub(ALICE_PK),
+              name: 'daniel',
+              displayName: 'Dr. The Daniel',
+              about: null,
+              picture: null,
+              banner: null,
+              nip05: null,
+              lud16: null,
+              tipsEnabled: true,
+              tipConfigSource: 'kind10022',
+              sqisignPk: 'a'.repeat(166),
+              mints: [],
+              updatedAt: 1798680000,
+            },
+          },
+          onNavigate: () => {},
+          onOpenAuth: () => {},
+        }),
+      );
+    });
+
+    expect(container.querySelector('[data-testid="nostr-peanut-badge"]')).not.toBeNull();
+    expect(container.textContent).toContain('EMBEDDED ECASH PEANUT');
+    expect(container.textContent).toContain('20,000 grains');
+    expect(container.textContent).toContain('Life-changjng grains!');
   });
 });

@@ -435,6 +435,77 @@
   font-style: italic;
 }
 
+.nostr-side-tip-excerpt {
+  font-size: 0.78rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.nostr-largest-tips-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  padding: 0.9rem 1.05rem;
+}
+
+.nostr-largest-tip-card {
+  border: 1px solid var(--line);
+  background: var(--paper);
+  padding: 0.7rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.nostr-peanut-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.65rem;
+}
+
+.nostr-peanut-card {
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--olive);
+  background: var(--paper);
+  padding: 0.55rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+
+.nostr-peanut-main {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.nostr-peanut-carrier {
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+.nostr-peanut-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 960px) {
+  .nostr-largest-tips-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .nostr-largest-tips-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .nostr-side-rank-row {
   display: flex;
   align-items: center;

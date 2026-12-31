@@ -16,6 +16,7 @@ import {
   parseScrupleTipConfigEvent,
   parseScrupleTipEvent,
   pubkeyToNpub,
+  safeExcerpt,
   SCRUPLE_TIP_CONFIG_KIND,
   SCRUPLE_TIP_KIND,
   validateScrupleTipForObserver,
@@ -305,6 +306,22 @@ CREATE TABLE IF NOT EXISTS nostr_mints (
   last_seen_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS nostr_known_sqisign_pks (
+  pubkey        TEXT NOT NULL,
+  sqisign_pk    TEXT NOT NULL,
+  source        TEXT NOT NULL,
+  first_seen_at INTEGER NOT NULL,
+  PRIMARY KEY (pubkey, sqisign_pk)
+);
+
+CREATE TABLE IF NOT EXISTS nostr_known_user_mints (
+  pubkey        TEXT NOT NULL,
+  fed_id        TEXT NOT NULL,
+  url           TEXT,
+  first_seen_at INTEGER NOT NULL,
+  PRIMARY KEY (pubkey, fed_id)
+);
+
 CREATE TABLE IF NOT EXISTS nostr_kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -436,6 +453,109 @@ export class NostrStore {
     this.allowLoopbackRelays = options?.allowLoopbackRelays ?? false;
     this.seedRelaySet = new Set<string>();
     this.seedInitialRelays(options?.extraSeedRelays ?? []);
+    this.runStartupMigrations();
+  }
+
+  private runStartupMigrations(): void {
+    // Migration v2: backfill historical SQIsign pubkeys & mints from all stored kind:0 / kind:10022
+    // events so users who migrated from kind:0 -> kind:10022 or rotated keys keep historical tips verified.
+    if (this.getKv('schema_migration_v2_historical_pks') !== '1') {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const keyEvents = this.db
+          .prepare('SELECT id, pubkey, created_at, kind, tags_json, content, sig FROM nostr_events WHERE kind IN (0, 10022)')
+          .all() as unknown as RawEventRow[];
+
+        for (const row of keyEvents) {
+          const ev: NostrEvent = {
+            id: row.id,
+            pubkey: row.pubkey,
+            created_at: row.created_at,
+            kind: row.kind,
+            tags: safeParseJson<string[][]>(row.tags_json, []),
+            content: row.content,
+            sig: row.sig,
+          };
+          if (ev.kind === 10022) {
+            const parsed = parseScrupleTipConfigEvent(ev);
+            if (!parsed) continue;
+            this.recordKnownRecipientKey(parsed.pubkey, parsed.activeSqisignPk, 'kind10022', parsed.updatedAt);
+            for (const prev of parsed.prevSqisignPks) {
+              this.recordKnownRecipientKey(parsed.pubkey, prev, 'kind10022_prev', parsed.updatedAt);
+            }
+            for (const mint of parsed.mints) {
+              this.recordKnownRecipientMint(parsed.pubkey, mint.fedId, mint.url, parsed.updatedAt);
+            }
+          } else if (ev.kind === 0) {
+            const parsed = parseKind0MetadataEvent(ev);
+            if (!parsed?.legacyScruplePk) continue;
+            this.recordKnownRecipientKey(parsed.pubkey, parsed.legacyScruplePk, 'kind0', parsed.updatedAt);
+            for (const mint of parsed.legacyScrupleMints) {
+              this.recordKnownRecipientMint(parsed.pubkey, mint.fedId, mint.url, parsed.updatedAt);
+            }
+          }
+        }
+
+        const pendingRecipients = this.db
+          .prepare(
+            `SELECT DISTINCT recipient_pubkey
+             FROM nostr_tips
+             WHERE validation_status IN ('pending_config', 'mismatch') AND token_valid = 1`,
+          )
+          .all() as Array<{ recipient_pubkey: string }>;
+
+        for (const r of pendingRecipients) {
+          this.revalidateTipsForRecipientInternal(r.recipient_pubkey);
+        }
+
+        this.setKv('schema_migration_v2_historical_pks', '1');
+        this.db.exec('COMMIT');
+      } catch (err) {
+        this.db.exec('ROLLBACK');
+        throw err;
+      }
+    }
+
+    // Migration v3: re-evaluate stored kind:1/kind:1111 notes for new "grains" & stego peanut matching
+    if (this.getKv('schema_migration_v3_grains_recheck') !== '1') {
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const tipEnabledSet = new Set(this.getAllTipEnabledPubkeys());
+        const noteRows = this.db
+          .prepare(
+            `SELECT e.id, e.pubkey, e.created_at, e.kind, e.tags_json, e.content, e.sig, e.first_seen_relay
+             FROM nostr_events e
+             LEFT JOIN nostr_feed_items f ON f.event_id = e.id
+             WHERE e.kind IN (1, 1111)
+               AND (f.event_id IS NULL OR f.match_reason = 'tipped')`,
+          )
+          .all() as unknown as RawEventRow[];
+
+        for (const row of noteRows) {
+          const ev: NostrEvent = {
+            id: row.id,
+            pubkey: row.pubkey,
+            created_at: row.created_at,
+            kind: row.kind,
+            tags: safeParseJson<string[][]>(row.tags_json, []),
+            content: row.content,
+            sig: row.sig,
+          };
+          const match = matchScrupleDiscourse(ev, {
+            authorIsTipEnabled: tipEnabledSet.has(ev.pubkey.toLowerCase()),
+          });
+          if (match) {
+            this.indexFeedItem(ev, match, row.first_seen_relay);
+          }
+        }
+
+        this.setKv('schema_migration_v3_grains_recheck', '1');
+        this.db.exec('COMMIT');
+      } catch (err) {
+        this.db.exec('ROLLBACK');
+        throw err;
+      }
+    }
   }
 
   private seedInitialRelays(extraSeeds: readonly string[]): void {
@@ -577,7 +697,7 @@ export class NostrStore {
     this.db
       .prepare(
         `UPDATE nostr_relays
-         SET status = 'idle',
+         SET status = CASE WHEN status = 'connected' THEN 'connected' ELSE 'idle' END,
              last_connected_at = ?,
              last_sync_at = ?,
              last_error = NULL,
@@ -662,27 +782,63 @@ export class NostrStore {
       .run(fedId.toLowerCase(), cleanUrl, seenAt);
   }
 
+  private recordKnownRecipientKey(
+    pubkey: string,
+    sqisignPk: string,
+    source: string,
+    seenAt: number,
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO nostr_known_sqisign_pks (pubkey, sqisign_pk, source, first_seen_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(pubkey, sqisign_pk) DO NOTHING`,
+      )
+      .run(pubkey.toLowerCase(), sqisignPk.toLowerCase(), source, seenAt);
+  }
+
+  private recordKnownRecipientMint(
+    pubkey: string,
+    fedId: string,
+    url: string | null,
+    seenAt: number,
+  ): void {
+    const cleanUrl = url && isValidScrupleMintUrl(url) ? url.trim().replace(/\/+$/, '') : null;
+    this.db
+      .prepare(
+        `INSERT INTO nostr_known_user_mints (pubkey, fed_id, url, first_seen_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(pubkey, fed_id) DO UPDATE SET
+           url = COALESCE(NULLIF(excluded.url, ''), nostr_known_user_mints.url)`,
+      )
+      .run(pubkey.toLowerCase(), fedId.toLowerCase(), cleanUrl, seenAt);
+  }
+
   private getRecipientTipConfigForValidation(
     recipientPubkey: string,
   ): { validSqisignPks: Set<string>; acceptedFedIds: Set<string> } | null {
+    const pk = recipientPubkey.toLowerCase();
+    const pks = new Set<string>();
+    const feds = new Set<string>();
+
     const cfgRow = this.db
       .prepare(
         `SELECT active_sqisign_pk, prev_sqisign_pks_json, mints_json
          FROM nostr_tip_configs
          WHERE pubkey = ?`,
       )
-      .get(recipientPubkey) as
+      .get(pk) as
       | { active_sqisign_pk: string; prev_sqisign_pks_json: string; mints_json: string }
       | undefined;
 
     if (cfgRow) {
-      const pks = new Set<string>([cfgRow.active_sqisign_pk.toLowerCase()]);
+      pks.add(cfgRow.active_sqisign_pk.toLowerCase());
       for (const prev of safeParseJson<string[]>(cfgRow.prev_sqisign_pks_json, [])) {
         pks.add(prev.toLowerCase());
       }
-      const mints = safeParseJson<ScrupleMintEntry[]>(cfgRow.mints_json, []);
-      const feds = new Set<string>(mints.map((m) => m.fedId.toLowerCase()));
-      return { validSqisignPks: pks, acceptedFedIds: feds };
+      for (const m of safeParseJson<ScrupleMintEntry[]>(cfgRow.mints_json, [])) {
+        feds.add(m.fedId.toLowerCase());
+      }
     }
 
     const profRow = this.db
@@ -691,21 +847,33 @@ export class NostrStore {
          FROM nostr_profiles
          WHERE pubkey = ? AND legacy_scruple_pk IS NOT NULL`,
       )
-      .get(recipientPubkey) as
+      .get(pk) as
       | { legacy_scruple_pk: string; legacy_scruple_mints_json: string }
       | undefined;
 
     if (profRow) {
-      const mints = safeParseJson<ScrupleMintEntry[]>(profRow.legacy_scruple_mints_json, []);
-      if (mints.length > 0) {
-        return {
-          validSqisignPks: new Set([profRow.legacy_scruple_pk.toLowerCase()]),
-          acceptedFedIds: new Set(mints.map((m) => m.fedId.toLowerCase())),
-        };
+      pks.add(profRow.legacy_scruple_pk.toLowerCase());
+      for (const m of safeParseJson<ScrupleMintEntry[]>(profRow.legacy_scruple_mints_json, [])) {
+        feds.add(m.fedId.toLowerCase());
       }
     }
 
-    return null;
+    // Union any historical SQIsign pubkeys & mints ever signed by this Nostr pubkey
+    const histPks = this.db
+      .prepare('SELECT sqisign_pk FROM nostr_known_sqisign_pks WHERE pubkey = ?')
+      .all(pk) as Array<{ sqisign_pk: string }>;
+    for (const r of histPks) pks.add(r.sqisign_pk.toLowerCase());
+
+    const histFeds = this.db
+      .prepare('SELECT fed_id FROM nostr_known_user_mints WHERE pubkey = ?')
+      .all(pk) as Array<{ fed_id: string }>;
+    for (const r of histFeds) feds.add(r.fed_id.toLowerCase());
+
+    if (pks.size === 0 || feds.size === 0) {
+      return null;
+    }
+
+    return { validSqisignPks: pks, acceptedFedIds: feds };
   }
 
   private addRollupDelta(
@@ -891,11 +1059,26 @@ export class NostrStore {
     const parsed = parseKind0MetadataEvent(event);
     if (!parsed) return;
 
+    // Record any advertised legacy SQIsign pubkey + mints in our historical key registry even if
+    // a newer kind:0 from another client later dropped the scruple_pk field.
+    let recordedHistoricalKey = false;
+    if (parsed.legacyScruplePk) {
+      this.recordKnownRecipientKey(parsed.pubkey, parsed.legacyScruplePk, 'kind0', parsed.updatedAt);
+      recordedHistoricalKey = true;
+      for (const mint of parsed.legacyScrupleMints) {
+        this.recordKnownRecipientMint(parsed.pubkey, mint.fedId, mint.url, parsed.updatedAt);
+        this.upsertMint(mint.fedId, mint.url, parsed.updatedAt);
+      }
+    }
+
     const existing = this.db
       .prepare('SELECT created_at FROM nostr_profiles WHERE pubkey = ?')
       .get(parsed.pubkey) as { created_at: number } | undefined;
 
     if (existing && existing.created_at > parsed.updatedAt) {
+      if (recordedHistoricalKey) {
+        this.revalidateTipsForRecipientInternal(parsed.pubkey);
+      }
       return;
     }
 
@@ -935,10 +1118,7 @@ export class NostrStore {
         now,
       );
 
-    if (parsed.legacyScruplePk && parsed.legacyScrupleMints.length > 0) {
-      for (const mint of parsed.legacyScrupleMints) {
-        this.upsertMint(mint.fedId, mint.url, parsed.updatedAt);
-      }
+    if (recordedHistoricalKey) {
       this.revalidateTipsForRecipientInternal(parsed.pubkey);
     }
   }
@@ -947,11 +1127,22 @@ export class NostrStore {
     const parsed = parseScrupleTipConfigEvent(event);
     if (!parsed) return;
 
+    // Always record keys + mints into historical registry (covers rotated keys across older kind:10022 events)
+    this.recordKnownRecipientKey(parsed.pubkey, parsed.activeSqisignPk, 'kind10022', parsed.updatedAt);
+    for (const prev of parsed.prevSqisignPks) {
+      this.recordKnownRecipientKey(parsed.pubkey, prev, 'kind10022_prev', parsed.updatedAt);
+    }
+    for (const mint of parsed.mints) {
+      this.recordKnownRecipientMint(parsed.pubkey, mint.fedId, mint.url, parsed.updatedAt);
+      this.upsertMint(mint.fedId, mint.url, parsed.updatedAt);
+    }
+
     const existing = this.db
       .prepare('SELECT created_at FROM nostr_tip_configs WHERE pubkey = ?')
       .get(parsed.pubkey) as { created_at: number } | undefined;
 
     if (existing && existing.created_at > parsed.updatedAt) {
+      this.revalidateTipsForRecipientInternal(parsed.pubkey);
       return;
     }
 
@@ -980,9 +1171,6 @@ export class NostrStore {
         now,
       );
 
-    for (const mint of parsed.mints) {
-      this.upsertMint(mint.fedId, mint.url, parsed.updatedAt);
-    }
     // Register the user's advertised tip relays (up to first 12 to avoid polluting registry with 60-relay spam lists)
     for (const relayUrl of parsed.relays.slice(0, 12)) {
       this.registerRelay(relayUrl, ['inbox']);
@@ -1400,7 +1588,8 @@ export class NostrStore {
       }
     }
 
-    const discourseMatch = matchScrupleDiscourse(event);
+    const authorIsTipEnabled = this.isPubkeyTipEnabled(event.pubkey);
+    const discourseMatch = matchScrupleDiscourse(event, { authorIsTipEnabled });
     const matchReason = discourseMatch ?? forceMatchReason;
     // Also store tipped target notes with match_reason = 'tipped' so the Tipped Notes tab
     // and Tip Ledger can display them without polluting Scruple Talk discourse feeds.
@@ -1463,7 +1652,13 @@ export class NostrStore {
            reply_count, kind1_reply_count, kind1111_reply_count,
            reaction_count, tip_count, tip_grains_total, last_activity_at
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(event_id) DO NOTHING`,
+         ON CONFLICT(event_id) DO UPDATE SET
+           match_reason = CASE
+             WHEN nostr_feed_items.match_reason = 'tipped'
+               AND excluded.match_reason IN ('hashtag', 'content', 'client')
+             THEN excluded.match_reason
+             ELSE nostr_feed_items.match_reason
+           END`,
       )
       .run(
         eventId,
@@ -2130,15 +2325,17 @@ export class NostrStore {
       lastTipAt: r.last_tip_at,
     }));
 
-    // 6. Largest verified tips in period
+    // 6. Largest verified tips in period (with clean target excerpts)
     const largestRows = this.db
       .prepare(
-        `SELECT event_id, sender_pubkey, recipient_pubkey, created_at, verified_grains,
-                decoded_amount_grains, declared_amount_grains, fed_id, fed_url,
-                salt_verified, validation_status, message, target_event_id, target_kind
-         FROM nostr_tips
-         WHERE validation_status = 'verified' AND verified_grains > 0 AND created_at >= ?${fedNoteClause}
-         ORDER BY verified_grains DESC, created_at DESC
+        `SELECT t.event_id, t.sender_pubkey, t.recipient_pubkey, t.created_at, t.verified_grains,
+                t.decoded_amount_grains, t.declared_amount_grains, t.fed_id, t.fed_url,
+                t.salt_verified, t.validation_status, t.message, t.target_event_id, t.target_kind,
+                te.content AS target_content
+         FROM nostr_tips t
+         LEFT JOIN nostr_events te ON te.id = t.target_event_id
+         WHERE t.validation_status = 'verified' AND t.verified_grains > 0 AND t.created_at >= ?${fedFilter ? ' AND t.fed_id = ?' : ''}
+         ORDER BY t.verified_grains DESC, t.created_at DESC
          LIMIT 8`,
       )
       .all(...fedArgs) as unknown as TipSummaryRow[];
@@ -2993,7 +3190,7 @@ export class NostrStore {
         targetKind: r.target_kind,
         relaySeen: r.relay_seen,
         notes: notesByEvent.get(r.event_id) ?? [],
-        targetExcerpt: r.target_content ? r.target_content.slice(0, 180) : null,
+        targetExcerpt: r.target_content ? safeExcerpt(r.target_content, 180) : null,
       };
     });
 
@@ -3303,6 +3500,7 @@ interface TipSummaryRow {
   message: string;
   target_event_id: string | null;
   target_kind: number | null;
+  target_content?: string | null;
 }
 
 interface TipLedgerRow extends TipSummaryRow {
@@ -3376,5 +3574,6 @@ function mapTipSummaryRow(r: TipSummaryRow): NostrTipSummaryItemDTO {
     message: r.message,
     targetEventId: r.target_event_id,
     targetKind: r.target_kind,
+    targetExcerpt: r.target_content ? safeExcerpt(r.target_content, 180) : null,
   };
 }

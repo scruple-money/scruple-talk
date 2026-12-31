@@ -982,3 +982,138 @@ export function sha256Hex(input: string | Uint8Array): string {
   const bytes = typeof input === 'string' ? TEXT_ENCODER.encode(input) : input;
   return bytesToHex(sha256(bytes));
 }
+
+const TEXT_DECODER = new TextDecoder('utf-8', { fatal: false });
+
+/** A Scruple eCash `scashA...` token decoded from a Unicode Variation Selector "peanut" payload. */
+export interface DecodedPeanutToken {
+  carrier: string;
+  token: string;
+  amountGrains: number;
+  noteCount: number;
+  fedId: string;
+  gatewayUrl: string | null;
+  memo: string | null;
+  isP2pkLocked: boolean;
+}
+
+function variationSelectorToByte(cp: number): number | null {
+  if (cp >= 0xfe00 && cp <= 0xfe0f) return cp - 0xfe00;
+  if (cp >= 0xe0100 && cp <= 0xe01ef) return cp - 0xe0100 + 16;
+  return null;
+}
+
+/**
+ * Encode a `scashA...` token as a steganographic Unicode Variation Selector "peanut" attached to
+ * a carrier emoji (e.g. `🌾`). Useful for tests and tooling.
+ */
+export function encodeStegoPeanut(carrier: string, token: string): string {
+  const bytes = TEXT_ENCODER.encode(token);
+  let out = carrier;
+  for (let i = 0; i < bytes.length; i += 1) {
+    const b = bytes[i];
+    out += b < 16 ? String.fromCodePoint(0xfe00 + b) : String.fromCodePoint(0xe0100 + (b - 16));
+  }
+  return out;
+}
+
+/**
+ * Detect and strictly decode any embedded Scruple eCash `scashA...` peanut tokens hidden inside
+ * Unicode Variation Selector runs (e.g. `🌾` followed by U+FE00..U+FE0F / U+E0100..U+E01EF).
+ */
+export function extractStegoPeanutTokens(text: string): DecodedPeanutToken[] {
+  if (!text) return [];
+  const results: DecodedPeanutToken[] = [];
+  const seenTokens = new Set<string>();
+  let carrier = '🌾';
+  let bytes: number[] = [];
+
+  const flush = (): void => {
+    if (bytes.length < 24) {
+      bytes = [];
+      return;
+    }
+    const decoded = TEXT_DECODER.decode(new Uint8Array(bytes)).trim();
+    bytes = [];
+    const idx = decoded.indexOf('scashA');
+    if (idx === -1) return;
+    const candidate = decoded.slice(idx).split(/\s+/)[0] ?? '';
+    if (!candidate.startsWith('scashA') || seenTokens.has(candidate)) return;
+    const inspected = inspectScashToken(candidate);
+    if (!inspected.ok) return;
+    seenTokens.add(candidate);
+    const total = inspected.token.totalAmountGrains;
+    const amountGrains =
+      total <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(total) : Number.MAX_SAFE_INTEGER;
+    const isP2pkLocked = inspected.token.notes.some((n) => n.lock !== null);
+    results.push({
+      carrier,
+      token: candidate,
+      amountGrains,
+      noteCount: inspected.token.notes.length,
+      fedId: inspected.token.raw.fedId,
+      gatewayUrl: inspected.token.raw.gatewayUrl || null,
+      memo: inspected.token.raw.memo || null,
+      isP2pkLocked,
+    });
+  };
+
+  for (const ch of text) {
+    const cp = ch.codePointAt(0);
+    if (cp === undefined) continue;
+    const b = variationSelectorToByte(cp);
+    if (b !== null) {
+      bytes.push(b);
+    } else {
+      if (bytes.length > 0) flush();
+      if (!/\s/.test(ch)) {
+        carrier = ch;
+      }
+    }
+  }
+  if (bytes.length > 0) flush();
+
+  return results;
+}
+
+/**
+ * Strip long runs (>= 8) of invisible Unicode Variation Selectors (steganographic peanut payloads)
+ * while preserving ordinary single-selector emoji modifiers (e.g. `☀️`, `⛏️`).
+ */
+export function stripVariationSelectorPayloads(text: string): string {
+  if (!text) return '';
+  let out = '';
+  let run = '';
+  let runLen = 0;
+
+  for (const ch of text) {
+    const cp = ch.codePointAt(0);
+    if (cp !== undefined && variationSelectorToByte(cp) !== null) {
+      run += ch;
+      runLen += 1;
+    } else {
+      if (runLen > 0 && runLen < 8) {
+        out += run;
+      }
+      run = '';
+      runLen = 0;
+      out += ch;
+    }
+  }
+  if (runLen > 0 && runLen < 8) {
+    out += run;
+  }
+  return out;
+}
+
+/**
+ * Produce a clean, Unicode-safe excerpt (never slicing mid-surrogate-pair and stripping hidden
+ * variation selector steganographic payloads).
+ */
+export function safeExcerpt(text: string, maxChars = 180): string {
+  const cleaned = stripVariationSelectorPayloads(text).replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  const cps = Array.from(cleaned);
+  if (cps.length <= maxChars) return cleaned;
+  return `${cps.slice(0, Math.max(1, maxChars - 1)).join('').trimEnd()}…`;
+}

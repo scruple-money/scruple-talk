@@ -6,7 +6,12 @@ import {
   type NostrEvent,
   type UnsignedEventTemplate,
 } from './nostr.js';
-import type { ScrupleMintEntry, TipValidationStatus } from './scruple-tips.js';
+import {
+  extractStegoPeanutTokens,
+  stripVariationSelectorPayloads,
+  type ScrupleMintEntry,
+  type TipValidationStatus,
+} from './scruple-tips.js';
 
 export const PUBLIC_NOSTR_KINDS = {
   METADATA: 0,
@@ -20,13 +25,18 @@ export const PUBLIC_NOSTR_KINDS = {
   SCRUPLE_TIP_CONFIG: 10022,
 } as const;
 
-export const SCRUPLE_DISCOURSE_HASHTAGS: readonly string[] = [
+export const SCRUPLE_CORE_HASHTAGS: readonly string[] = [
   'scruple',
   'scruplemoney',
   'scroop',
   'scrupletips',
   'scrupleecash',
   'sip0002',
+];
+
+export const SCRUPLE_DISCOURSE_HASHTAGS: readonly string[] = [
+  ...SCRUPLE_CORE_HASHTAGS,
+  'grains',
 ];
 
 export const DEFAULT_PUBLIC_SEED_RELAYS: readonly string[] = [
@@ -209,15 +219,67 @@ export function parsePublicThreadReply(event: NostrEvent): ParsedThreadReference
   };
 }
 
+const FOOD_AGRI_NOISE_RE =
+  /\b(carnivore|keto|vegan|gluten|wheat|barley|oats|oatmeal|rye|quinoa|millet|sorghum|rice|corn|soy|seed\s*oils?|whole\s*grains?|refined\s*grains?|sprouted|flour|bread|pasta|cereal|bakery|recipe|recipes|diet|diets|nutrition|nutrient|fiber|fibre|cholesterol|carbs|carbohydrates|protein|calories|gut\s*health|digestion|raw\s*milk|grass[- ]?fed|livestock|cattle|poultry|harvest|post[- ]harvest|agriculture|agricultural|farming|farmer|crop|crops|soil|fertilizer|silo|bushel|whisky|whiskey|bourbon|distill|malt|brew|brewing|beer|sourdough|pollen|sand\s*grains?|film\s*grain|wood\s*grain|grain\s*of\s*salt)\b/i;
+
+const FOOD_AGRI_HASHTAGS = new Set<string>([
+  'carnivore',
+  'keto',
+  'nutrition',
+  'diet',
+  'food',
+  'foodstr',
+  'cooking',
+  'recipe',
+  'recipes',
+  'baking',
+  'agriculture',
+  'farming',
+  'whisky',
+  'whiskey',
+  'health',
+  'fitness',
+  'vegan',
+]);
+
+const GRAINS_CRYPTO_CONTEXT_RE =
+  /\b(xsl|ecash|mint|mints|mine|mining|miner|miners|block|blocks|pool|pow|randomx|sqisign|quantum|nostr|tip|tips|tipping|tipped|zap|zaps|zapped|sats|satoshi|bitcoin|btc|monero|xmr|wallet|swap|swaps|faucet|stack|stacking|gather|gathering|drip|dripping|flow|must\s+flow|life[- ]?chang\w*|peanut|peanuts|satori|scroop|gm|gn|poker|claim|redeem|token|tokens|bearer|scruple\w*)\b/i;
+
+const GRAINS_CRYPTO_HASHTAGS = new Set<string>([
+  'nostr',
+  'bitcoin',
+  'btc',
+  'ecash',
+  'crypto',
+  'mining',
+  'gm',
+  'zaps',
+  'zap',
+  'cashu',
+  'monero',
+  'xmr',
+  'privacy',
+  'freedom',
+  'xsl',
+  'scruplegang',
+]);
+
+export interface MatchScrupleDiscourseOptions {
+  /** Author is a known Scruple tip-enabled user (`kind:10022` or legacy `kind:0`). */
+  authorIsTipEnabled?: boolean;
+}
+
 /**
- * Determine whether a public `kind:1` or `kind:1111` note is talking about Scruple.
- * Returns the matched reason or `null` if unrelated (guarding against XML/XSLT `#xsl` noise).
+ * Determine whether a public `kind:1` or `kind:1111` note is talking about Scruple or Scruple grains.
+ * Returns the matched reason or `null` if unrelated (guarding against XML/XSLT `#xsl` and diet/farming "grains" noise).
  */
 export function matchScrupleDiscourse(
   event: Pick<NostrEvent, 'kind' | 'tags' | 'content'>,
+  options?: MatchScrupleDiscourseOptions,
 ): 'hashtag' | 'content' | null {
   if (event.kind !== 1 && event.kind !== 1111) return null;
-  const content = event.content ?? '';
+  const rawContent = event.content ?? '';
+  const content = stripVariationSelectorPayloads(rawContent);
   const lower = content.toLowerCase();
 
   const hashtags = new Set<string>();
@@ -227,8 +289,17 @@ export function matchScrupleDiscourse(
     }
   }
 
-  for (const ht of SCRUPLE_DISCOURSE_HASHTAGS) {
+  for (const ht of SCRUPLE_CORE_HASHTAGS) {
     if (hashtags.has(ht)) return 'hashtag';
+  }
+  // Also accept hashtags like #scruplegang / #scrupletip
+  for (const ht of hashtags) {
+    if (ht.startsWith('scruple') || ht.startsWith('scroop')) return 'hashtag';
+  }
+
+  // Embedded steganographic Scruple eCash peanut token (`🌾` + variation selectors decoding to valid `scashA...`)
+  if (extractStegoPeanutTokens(rawContent).length > 0) {
+    return 'content';
   }
 
   // Explicit Scruple terms in content
@@ -273,6 +344,29 @@ export function matchScrupleDiscourse(
     )
   ) {
     return 'hashtag';
+  }
+
+  // Watch for "grains" / `#grains` while strictly rejecting food/diet/whisky/agriculture spam
+  const hasGrainsHashtag = hashtags.has('grains') || /#grains\b/i.test(content);
+  const hasGrainsWord = /\bgrains\b/i.test(content);
+  if (hasGrainsHashtag || hasGrainsWord) {
+    const hasFoodTag = [...hashtags].some((h) => FOOD_AGRI_HASHTAGS.has(h));
+    const isFoodNoise = hasFoodTag || FOOD_AGRI_NOISE_RE.test(content);
+    if (isFoodNoise) {
+      return null;
+    }
+
+    if (options?.authorIsTipEnabled) {
+      return hasGrainsHashtag ? 'hashtag' : 'content';
+    }
+    if (hasGrainsHashtag) {
+      return 'hashtag';
+    }
+    const hasCryptoTag = [...hashtags].some((h) => GRAINS_CRYPTO_HASHTAGS.has(h));
+    const hasEmojiCue = /🌾|⛏|⚡|℈/.test(content);
+    if (hasCryptoTag || hasEmojiCue || GRAINS_CRYPTO_CONTEXT_RE.test(content)) {
+      return 'content';
+    }
   }
 
   return null;
@@ -502,6 +596,7 @@ export interface NostrTipSummaryItemDTO {
   message: string;
   targetEventId: string | null;
   targetKind: number | null;
+  targetExcerpt?: string | null;
 }
 
 export interface NostrFeedItemDTO {

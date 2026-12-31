@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatGrains,
   formatXslFromGrains,
@@ -322,16 +322,48 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dirQuery]);
 
-  // Live SSE pulse subscription
+  // Live SSE pulse subscription — auto-refreshes active view (debounced) so new tips appear within seconds!
+  const liveRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshLatestRef = useRef<() => void>(() => {});
+  refreshLatestRef.current = () => {
+    if (tab === 'overview') void loadOverview();
+    else if (tab === 'feed') void loadFeed(0, false);
+    else if (tab === 'directory') void loadDirectory();
+    else if (tab === 'tips') void loadTipsTab();
+    else if (tab === 'relays') void loadRelays();
+  };
+
+  useEffect(() => {
+    return () => {
+      if (liveRefreshTimerRef.current) {
+        clearTimeout(liveRefreshTimerRef.current);
+        liveRefreshTimerRef.current = null;
+      }
+    };
+  }, []);
+
   useEffect(() => {
     return subscribeNostrStream((pulse) => {
-      if (pulse.type === 'tip' || pulse.type === 'feed' || pulse.type === 'config') {
-        setLiveUpdateCount((c) => c + 1);
-      } else if (pulse.type === 'sync') {
-        if (tab === 'relays') void loadRelays();
+      if (pulse.type === 'tip' || pulse.type === 'feed' || pulse.type === 'config' || pulse.type === 'sync') {
+        const canAutoRefresh =
+          (tab === 'overview' && !composeOpen) ||
+          tab === 'tips' ||
+          tab === 'relays' ||
+          (tab === 'directory' && !dirQuery.trim()) ||
+          (tab === 'feed' && feedOffset === 0 && !feedQuery.trim() && !composeOpen);
+
+        if (canAutoRefresh) {
+          if (liveRefreshTimerRef.current) clearTimeout(liveRefreshTimerRef.current);
+          liveRefreshTimerRef.current = setTimeout(() => {
+            liveRefreshTimerRef.current = null;
+            refreshLatestRef.current();
+          }, 1800);
+        } else if (pulse.type !== 'sync') {
+          setLiveUpdateCount((c) => c + 1);
+        }
       }
     });
-  }, [tab, loadRelays]);
+  }, [tab, composeOpen, dirQuery, feedOffset, feedQuery]);
 
   const refreshActiveTab = () => {
     setLiveUpdateCount(0);
@@ -763,6 +795,9 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                           <span className="mono tabular nostr-side-tip-amt">
                             <span className="glyph">{SCRUPLE_SYMBOL}</span>{' '}
                             {formatXslFromGrains(tip.verifiedGrains)}
+                            <span className="mono-micro muted" style={{ marginLeft: '0.4rem', fontWeight: 400 }}>
+                              ({formatGrains(tip.verifiedGrains)})
+                            </span>
                           </span>
                           <span className="mono-micro muted">
                             {formatRelativeTime(tip.createdAt)}
@@ -793,6 +828,11 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                         </div>
                         {tip.message && (
                           <p className="nostr-side-tip-msg">“{tip.message.slice(0, 120)}”</p>
+                        )}
+                        {tip.targetExcerpt && (
+                          <p className="nostr-side-tip-excerpt muted">
+                            On: “{tip.targetExcerpt.slice(0, 110)}”
+                          </p>
                         )}
                         {tip.targetEventId && (
                           <a
@@ -1429,6 +1469,80 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                   </div>
                 </section>
               </div>
+              {/* Largest Verified Tips in current period */}
+              {activeStats.largestTips.length > 0 && (
+                <section className="nostr-panel">
+                  <div className="nostr-panel-head">
+                    <div>
+                      <span className="mono-micro" style={{ color: 'var(--rust)' }}>
+                        TOP INDIVIDUAL TRANSFERS ({period.toUpperCase()})
+                      </span>
+                      <h3 className="nostr-h3">Largest Verified Tips</h3>
+                    </div>
+                  </div>
+                  <div className="nostr-largest-tips-grid">
+                    {activeStats.largestTips.slice(0, 6).map((tip) => (
+                      <div key={tip.eventId} className="nostr-largest-tip-card">
+                        <div className="nostr-side-tip-top">
+                          <span className="mono tabular nostr-side-tip-amt">
+                            <span className="glyph">{SCRUPLE_SYMBOL}</span>{' '}
+                            {formatXslFromGrains(tip.verifiedGrains)}
+                          </span>
+                          <span className="mono-micro muted">
+                            {formatGrains(tip.verifiedGrains)}
+                          </span>
+                        </div>
+                        <div className="nostr-side-tip-parties">
+                          <a
+                            href={profilePath(tip.senderPubkey)}
+                            className="author-link"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              onNavigate(profilePath(tip.senderPubkey));
+                            }}
+                          >
+                            {displayLabel(tip.senderPubkey, activeStats.profiles)}
+                          </a>
+                          <span className="muted">→</span>
+                          <a
+                            href={profilePath(tip.recipientPubkey)}
+                            className="author-link"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              onNavigate(profilePath(tip.recipientPubkey));
+                            }}
+                          >
+                            {displayLabel(tip.recipientPubkey, activeStats.profiles)}
+                          </a>
+                        </div>
+                        {(tip.message || tip.targetExcerpt) && (
+                          <p className="nostr-side-tip-excerpt muted">
+                            “{(tip.message || tip.targetExcerpt || '').slice(0, 110)}”
+                          </p>
+                        )}
+                        <div className="nostr-side-tip-top" style={{ marginTop: 'auto' }}>
+                          <span className="mono-micro muted">
+                            {formatRelativeTime(tip.createdAt)}
+                          </span>
+                          {tip.targetEventId && (
+                            <a
+                              href={`/nostr/thread/${tip.targetEventId}`}
+                              className="mono-micro"
+                              style={{ color: 'var(--rust)' }}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                onNavigate(`/nostr/thread/${tip.targetEventId}`);
+                              }}
+                            >
+                              VIEW NOTE →
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
             </>
           )}
 
@@ -1523,6 +1637,11 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
                               {tip.message && (
                                 <div className="muted" style={{ fontSize: '0.8rem', marginTop: '0.15rem' }}>
                                   “{tip.message.slice(0, 100)}”
+                                </div>
+                              )}
+                              {tip.targetExcerpt && (
+                                <div className="muted" style={{ fontSize: '0.78rem', marginTop: '0.15rem' }}>
+                                  On: “{tip.targetExcerpt.slice(0, 110)}”
                                 </div>
                               )}
                               {tip.targetEventId && (

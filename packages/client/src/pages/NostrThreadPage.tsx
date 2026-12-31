@@ -4,6 +4,7 @@ import {
   formatXslFromGrains,
   pubkeyToNpub,
   SCRUPLE_SYMBOL,
+  stripVariationSelectorPayloads,
   truncateNpub,
   type NostrPublicProfileDTO,
   type NostrReplyNodeDTO,
@@ -228,7 +229,7 @@ const ReplyBranchView: React.FC<{
 
         <div className="nostr-note-body">
           <ContentRenderer
-            content={node.content}
+            content={stripVariationSelectorPayloads(node.content)}
             onNavigate={onNavigate}
             onImageClick={onImageClick}
             onOpenTopic={(eid) => onNavigate(`/nostr/thread/${eid}`)}

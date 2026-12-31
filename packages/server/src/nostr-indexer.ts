@@ -3,6 +3,7 @@ import {
   DEFAULT_PUBLIC_INDEXER_RELAYS,
   DEFAULT_PUBLIC_SEARCH_RELAYS,
   DEFAULT_PUBLIC_SEED_RELAYS,
+  matchScrupleDiscourse,
   normalizePubkey,
   PUBLIC_NOSTR_KINDS,
   SCRUPLE_DISCOURSE_HASHTAGS,
@@ -585,18 +586,46 @@ export class NostrIndexer {
     ];
 
     const { events, error } = await this.queryRelay(relayUrl, filters);
-    if (error && events.length === 0) return;
+    if (!error || events.length > 0) {
+      let maxTs = cursor.newestEventAt;
+      for (const ev of events) {
+        if (ev.created_at > maxTs) maxTs = ev.created_at;
+        if (ev.kind === 1 || ev.kind === 1111) {
+          const isTipEnabled = this.store.isPubkeyTipEnabled(ev.pubkey);
+          if (!matchScrupleDiscourse(ev, { authorIsTipEnabled: isTipEnabled })) continue;
+        }
+        this.ingestAndEmit(ev, relayUrl);
+      }
 
-    let maxTs = cursor.newestEventAt;
-    for (const ev of events) {
-      if (ev.created_at > maxTs) maxTs = ev.created_at;
-      this.ingestAndEmit(ev, relayUrl);
+      this.store.updateRelayCursor(relayUrl, 'nip50_search', {
+        newestEventAt: maxTs || nowSec(),
+        backfillComplete: true,
+      });
     }
 
-    this.store.updateRelayCursor(relayUrl, 'nip50_search', {
-      newestEventAt: maxTs || nowSec(),
-      backfillComplete: true,
-    });
+    // Separate cursor for "grains" NIP-50 discovery so existing deployments immediately backfill grains talk
+    const grainsCursor = this.store.getRelayCursor(relayUrl, 'nip50_search_grains');
+    const grainsSince =
+      grainsCursor.newestEventAt > 0 ? Math.max(0, grainsCursor.newestEventAt - 300) : undefined;
+    const grainsRes = await this.queryRelay(relayUrl, [
+      { kinds: [1], search: 'grains', limit: 80, ...(grainsSince ? { since: grainsSince } : {}) } as NostrFilter,
+    ]);
+    if (!grainsRes.error || grainsRes.events.length > 0) {
+      let maxGrainsTs = grainsCursor.newestEventAt;
+      for (const ev of grainsRes.events) {
+        if (ev.created_at > maxGrainsTs) maxGrainsTs = ev.created_at;
+        if (ev.kind === 1 || ev.kind === 1111) {
+          const isTipEnabled = this.store.isPubkeyTipEnabled(ev.pubkey);
+          if (!matchScrupleDiscourse(ev, { authorIsTipEnabled: isTipEnabled })) continue;
+        }
+        this.ingestAndEmit(ev, relayUrl);
+      }
+
+      this.store.updateRelayCursor(relayUrl, 'nip50_search_grains', {
+        newestEventAt: maxGrainsTs || nowSec(),
+        backfillComplete: true,
+      });
+    }
   }
 
   private async syncUserInboxRelay(relayUrl: string, pubkeys: readonly string[]): Promise<void> {
@@ -653,11 +682,11 @@ export class NostrIndexer {
     if (pubkeys.length === 0 || this.isRelayInCooldown(relayUrl)) return;
     this.store.registerRelay(relayUrl, ['outbox']);
 
-    const cursor = this.store.getRelayCursor(relayUrl, 'outbox_scruple');
+    const cursor = this.store.getRelayCursor(relayUrl, 'outbox_scruple_v2');
     const since =
       cursor.backfillComplete && cursor.newestEventAt > 0
         ? Math.max(0, cursor.newestEventAt - 180)
-        : nowSec() - 30 * 86400; // last 30 days of community outbox discourse on first sync
+        : nowSec() - 14 * 86400; // last 14 days of community outbox discourse on first sync
 
     let maxTs = cursor.newestEventAt;
     for (const batch of chunkArray(pubkeys, 60)) {
@@ -667,6 +696,14 @@ export class NostrIndexer {
           authors: batch,
           '#t': [...SCRUPLE_DISCOURSE_HASHTAGS],
           limit: 120,
+          since,
+        },
+        {
+          // Also fetch recent untagged kind:1 posts from tip-enabled community members and filter locally
+          // so posts like "the grains must flow" or stego peanuts without hashtags are caught cleanly!
+          kinds: [PUBLIC_NOSTR_KINDS.TEXT_NOTE],
+          authors: batch,
+          limit: 100,
           since,
         },
         {
@@ -680,11 +717,14 @@ export class NostrIndexer {
       if (error && events.length === 0) return;
       for (const ev of events) {
         if (ev.created_at > maxTs) maxTs = ev.created_at;
+        if (ev.kind === PUBLIC_NOSTR_KINDS.TEXT_NOTE || ev.kind === PUBLIC_NOSTR_KINDS.COMMENT) {
+          if (!matchScrupleDiscourse(ev, { authorIsTipEnabled: true })) continue;
+        }
         this.ingestAndEmit(ev, relayUrl);
       }
     }
 
-    this.store.updateRelayCursor(relayUrl, 'outbox_scruple', {
+    this.store.updateRelayCursor(relayUrl, 'outbox_scruple_v2', {
       newestEventAt: maxTs || nowSec(),
       backfillComplete: true,
     });
@@ -1092,6 +1132,7 @@ export class NostrIndexer {
         this.store.setRelayLiveStatus(url, true);
 
         const since = nowSec() - 30;
+        const tipAuthors = this.store.getAllTipEnabledPubkeys().slice(0, 80);
         const filters: NostrFilter[] = [
           { kinds: [SCRUPLE_TIP_KIND, SCRUPLE_TIP_CONFIG_KIND], since },
           {
@@ -1099,6 +1140,9 @@ export class NostrIndexer {
             '#t': [...SCRUPLE_DISCOURSE_HASHTAGS],
             since,
           },
+          ...(tipAuthors.length > 0
+            ? [{ kinds: [PUBLIC_NOSTR_KINDS.TEXT_NOTE], authors: tipAuthors, since }]
+            : []),
         ];
         try {
           ws.send(JSON.stringify(['REQ', entry.subId, ...filters]));
@@ -1117,7 +1161,23 @@ export class NostrIndexer {
             msg[2] &&
             typeof msg[2] === 'object'
           ) {
-            this.ingestAndEmit(msg[2] as NostrEvent, url);
+            const incoming = msg[2] as NostrEvent;
+            if (
+              incoming.kind === PUBLIC_NOSTR_KINDS.TEXT_NOTE ||
+              incoming.kind === PUBLIC_NOSTR_KINDS.COMMENT
+            ) {
+              const isTipEnabled = this.store.isPubkeyTipEnabled(incoming.pubkey);
+              if (!matchScrupleDiscourse(incoming, { authorIsTipEnabled: isTipEnabled })) {
+                return;
+              }
+            }
+            this.ingestAndEmit(incoming, url);
+          } else if (Array.isArray(msg) && msg[0] === 'CLOSED' && msg[1] === entry.subId) {
+            try {
+              ws.close();
+            } catch {
+              // ignore
+            }
           }
         } catch {
           // ignore malformed frames

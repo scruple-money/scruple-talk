@@ -516,5 +516,94 @@ describe('Scruple Nostr Dashboard Store, Inbox-Aware Indexer & HTTP API', () => 
       await fetch(`${server.httpUrl}/api/nostr/feed?filter=tipped`)
     ).json()) as NostrFeedResponseDTO;
     expect(tippedTabAfter.items.some((i) => i.eventId === offTopicNote.id)).toBe(true);
+
+    // HEAD requests on read routes return 200 cleanly
+    const headOverview = await fetch(`${server.httpUrl}/api/nostr/overview?period=24h`, {
+      method: 'HEAD',
+    });
+    expect(headOverview.status).toBe(200);
+  });
+
+  it('verifies historical tips across legacy kind:0 -> kind:10022 key rotation, keeps live relay status intact, and indexes grains discourse', () => {
+    const db = openNostrDatabase(':memory:');
+    const store = new NostrStore(db);
+
+    const aliceSk = generateSecretKey();
+    const alicePk = getPublicKey(aliceSk);
+    const bobSk = generateSecretKey();
+    const now = Math.floor(Date.now() / 1000);
+    const LEGACY_SQISIGN_PK = 'f'.repeat(166);
+
+    // 1. Alice initially advertised LEGACY_SQISIGN_PK in kind:0
+    store.ingestEvent(
+      finalizeEvent(
+        {
+          kind: 0,
+          created_at: now - 5000,
+          tags: [],
+          content: JSON.stringify({
+            name: 'alice',
+            scruple_pk: LEGACY_SQISIGN_PK,
+            scruple_mints: [{ fed_id: FED_ID, url: MINT_URL }],
+          }),
+        },
+        aliceSk,
+      ),
+      'wss://relay.primal.net',
+    );
+
+    // 2. Alice later migrated to kind:10022 with a brand-new key (ALICE_SQISIGN_PK) WITHOUT pubkey_prev
+    store.ingestEvent(
+      finalizeEvent(
+        {
+          kind: SCRUPLE_TIP_CONFIG_KIND,
+          created_at: now - 1000,
+          tags: [
+            ['pubkey', ALICE_SQISIGN_PK],
+            ['mint', FED_ID, MINT_URL],
+          ],
+          content: '',
+        },
+        aliceSk,
+      ),
+      'wss://relay.primal.net',
+    );
+
+    // 3. An older tip locked to Alice's LEGACY_SQISIGN_PK still verifies cleanly!
+    const historicalTip = makeVerifiedTipEvent({
+      senderSk: bobSk,
+      recipientPubkey: alicePk,
+      recipientSqisignPk: LEGACY_SQISIGN_PK,
+      amountGrains: 10_000_000n,
+      createdAt: now - 4000,
+      leafIndex: 77,
+      saltHex: '77'.repeat(32),
+      message: 'Early tip before 10022 migration!',
+    });
+    const res = store.ingestEvent(historicalTip, 'wss://relay.primal.net');
+    expect(res.accepted).toBe(true);
+    expect(res.tipVerifiedGrainsAdded).toBe(10_000_000);
+
+    // 4. Tip-enabled author posting untagged "grains" note appears in feed, while diet noise does not
+    const grainsNote = finalizeEvent(
+      { kind: 1, created_at: now - 50, tags: [], content: 'the grains must flow' },
+      aliceSk,
+    );
+    const dietNote = finalizeEvent(
+      { kind: 1, created_at: now - 40, tags: [], content: 'Avoid seed oils and whole grains on carnivore!' },
+      aliceSk,
+    );
+    expect(store.ingestEvent(grainsNote, 'wss://relay.ditto.pub').feedItemAdded).toBe(true);
+    expect(store.ingestEvent(dietNote, 'wss://relay.ditto.pub').feedItemAdded).toBe(false);
+
+    // 5. recordRelaySuccess does not clobber 'connected' live socket status
+    store.setRelayLiveStatus('wss://relay.primal.net', true);
+    store.recordRelaySuccess('wss://relay.primal.net', 5, 42);
+    const relayRow = db
+      .prepare('SELECT status FROM nostr_relays WHERE url = ?')
+      .get('wss://relay.primal.net') as { status: string };
+    expect(relayRow.status).toBe('connected');
+
+    db.close();
   });
 });

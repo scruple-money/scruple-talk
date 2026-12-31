@@ -1,10 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { nip19 } from 'nostr-tools';
 import {
+  extractStegoPeanutTokens,
   formatGrains,
   formatXslFromGrains,
+  safeExcerpt,
   SCRUPLE_SYMBOL,
   SCRUPLE_TIP_KIND,
+  stripVariationSelectorPayloads,
   truncateNpub,
   type NostrFeedItemDTO,
   type NostrPublicProfileDTO,
@@ -82,8 +85,15 @@ export const NostrNoteCard: React.FC<NostrNoteCardProps> = ({
   const [replyOpen, setReplyOpen] = useState(false);
   const [tipsExpanded, setTipsExpanded] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [copiedPeanutIdx, setCopiedPeanutIdx] = useState<number | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const pickerRef = useRef<HTMLDivElement | null>(null);
+
+  const peanuts = useMemo(() => extractStegoPeanutTokens(item.content), [item.content]);
+  const cleanContent = useMemo(
+    () => stripVariationSelectorPayloads(item.content),
+    [item.content],
+  );
 
   useEffect(() => {
     setReactions(item.reactions);
@@ -335,15 +345,63 @@ export const NostrNoteCard: React.FC<NostrNoteCardProps> = ({
       )}
 
       {/* Main content */}
-      {item.content.trim().length > 0 && (
+      {cleanContent.trim().length > 0 && (
         <div className="nostr-note-body">
           <ContentRenderer
-            content={item.content}
+            content={cleanContent}
             onNavigate={onNavigate}
             onImageClick={onImageClick}
             onOpenTopic={(eid) => onNavigate(`/nostr/thread/${eid}`)}
             enableUrlPreviews={true}
           />
+        </div>
+      )}
+
+      {/* Embedded Steganographic Scruple eCash Peanut Token(s) */}
+      {peanuts.length > 0 && (
+        <div className="nostr-peanut-stack" data-testid="nostr-peanut-badge">
+          {peanuts.map((p, idx) => (
+            <div key={`${p.fedId}-${idx}`} className="nostr-peanut-card">
+              <div className="nostr-peanut-main">
+                <span className="nostr-peanut-carrier" aria-hidden="true">
+                  {p.carrier}
+                </span>
+                <span className="mono-micro" style={{ color: 'var(--olive)', fontWeight: 600 }}>
+                  EMBEDDED ECASH PEANUT
+                </span>
+                <span className="mono tabular" style={{ color: 'var(--rust)', fontWeight: 700 }}>
+                  {formatGrains(p.amountGrains)}
+                </span>
+                <span className="mono-micro muted">
+                  ({formatXslFromGrains(p.amountGrains)} {SCRUPLE_SYMBOL})
+                </span>
+                <span className={`badge ${p.isP2pkLocked ? 'badge-olive' : 'badge-gold'}`}>
+                  {p.isP2pkLocked ? 'P2PK LOCKED' : 'BEARER TOKEN'}
+                </span>
+              </div>
+              <div className="nostr-peanut-sub">
+                {p.memo && <span className="muted small">“{p.memo}”</span>}
+                {p.gatewayUrl && (
+                  <span className="mono-micro muted">
+                    {p.gatewayUrl.replace(/^https?:\/\//, '')}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="nostr-copy-chip mono"
+                  onClick={async () => {
+                    const ok = await copyToClipboard(p.token);
+                    if (ok) {
+                      setCopiedPeanutIdx(idx);
+                      setTimeout(() => setCopiedPeanutIdx(null), 1600);
+                    }
+                  }}
+                >
+                  {copiedPeanutIdx === idx ? 'TOKEN COPIED ✓' : 'COPY SCASHA'}
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
@@ -361,7 +419,9 @@ export const NostrNoteCard: React.FC<NostrNoteCardProps> = ({
             TIPPED NOTE (kind:{item.targetNoteSnippet.kind}) BY{' '}
             {profileDisplayLabel(item.targetNoteSnippet.pubkey, profiles)}
           </div>
-          <p className="nostr-quoted-text">{item.targetNoteSnippet.content.slice(0, 260)}</p>
+          <p className="nostr-quoted-text">
+            {safeExcerpt(item.targetNoteSnippet.content, 240)}
+          </p>
         </a>
       )}
 
