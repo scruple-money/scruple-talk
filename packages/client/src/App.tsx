@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
+import { ChatroomAdminModal } from './components/ChatroomAdminModal';
+import { ChatroomsSidebar } from './components/ChatroomsSidebar';
+import { CreateChatroomModal } from './components/CreateChatroomModal';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { NewTopicModal } from './components/NewTopicModal';
 import { PreferencesModal } from './components/PreferencesModal';
 import { CategoryPage } from './pages/CategoryPage';
+import { ChatroomPage } from './pages/ChatroomPage';
 import { ForumIndexPage } from './pages/ForumIndexPage';
 import { LatestTopicsPage } from './pages/LatestTopicsPage';
 import { LeaderboardPage } from './pages/LeaderboardPage';
@@ -17,6 +21,7 @@ import { ProfilePage } from './pages/ProfilePage';
 import { TopicPage } from './pages/TopicPage';
 import { TradePage } from './pages/TradePage';
 import { AuthProvider } from './state/AuthContext';
+import { ChatroomsProvider } from './state/ChatroomsContext';
 import { ConfigProvider } from './state/ConfigContext';
 import { ForumProvider } from './state/ForumContext';
 import { MessagesProvider } from './state/MessagesContext';
@@ -33,6 +38,8 @@ const AppShell: React.FC = () => {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [prefsModalOpen, setPrefsModalOpen] = useState(false);
   const [newTopicCategory, setNewTopicCategory] = useState<string | null>(null);
+  const [createRoomModalOpen, setCreateRoomModalOpen] = useState(false);
+  const [modRoomGroupId, setModRoomGroupId] = useState<string | null>(null);
 
   const navigate = useCallback((nextPath: string, options?: NavigateOptions) => {
     const normalized = nextPath.startsWith('/') ? nextPath : `/${nextPath}`;
@@ -82,102 +89,125 @@ const AppShell: React.FC = () => {
         onOpenPreferences={() => setPrefsModalOpen(true)}
       />
 
-      <main id="main-content" className="app-main">
-        {route.view === 'index' && (
-          <ForumIndexPage
-            onNavigate={navigate}
-            onOpenNewTopic={(slug) => setNewTopicCategory(slug ?? 'general-discussion')}
-          />
-        )}
+      <div className="app-workspace">
+        <ChatroomsSidebar
+          currentPath={headerPath}
+          onNavigate={navigate}
+          onOpenAuth={() => setAuthModalOpen(true)}
+          onOpenCreateRoom={() => setCreateRoomModalOpen(true)}
+          onOpenModRoom={(gid) => setModRoomGroupId(gid)}
+        />
 
-        {route.view === 'latest' && (
-          <LatestTopicsPage
-            onNavigate={navigate}
-            onOpenAuth={() => setAuthModalOpen(true)}
-            onOpenNewTopic={() => setNewTopicCategory('general-discussion')}
-          />
-        )}
+        <div className="app-content-column">
+          <main id="main-content" className="app-main">
+            {route.view === 'index' && (
+              <ForumIndexPage
+                onNavigate={navigate}
+                onOpenNewTopic={(slug) => setNewTopicCategory(slug ?? 'general-discussion')}
+              />
+            )}
 
-        {route.view === 'leaderboards' && (
-          <LeaderboardPage
-            onNavigate={navigate}
-            onOpenAuth={() => setAuthModalOpen(true)}
-          />
-        )}
+            {route.view === 'latest' && (
+              <LatestTopicsPage
+                onNavigate={navigate}
+                onOpenAuth={() => setAuthModalOpen(true)}
+                onOpenNewTopic={() => setNewTopicCategory('general-discussion')}
+              />
+            )}
 
-        {route.view === 'nostr' && (
-          <NostrDashboardPage
-            initialTab={route.tab}
-            onNavigate={navigate}
-            onOpenAuth={() => setAuthModalOpen(true)}
-          />
-        )}
+            {route.view === 'leaderboards' && (
+              <LeaderboardPage
+                onNavigate={navigate}
+                onOpenAuth={() => setAuthModalOpen(true)}
+              />
+            )}
 
-        {route.view === 'nostr-thread' && (
-          <NostrThreadPage
-            eventId={route.eventId}
-            onNavigate={navigate}
-            onOpenAuth={() => setAuthModalOpen(true)}
-          />
-        )}
+            {route.view === 'nostr' && (
+              <NostrDashboardPage
+                initialTab={route.tab}
+                onNavigate={navigate}
+                onOpenAuth={() => setAuthModalOpen(true)}
+              />
+            )}
 
-        {route.view === 'nostr-profile' && (
-          <NostrProfilePage
-            pubkeyParam={route.pubkeyParam}
-            onNavigate={navigate}
-            onOpenAuth={() => setAuthModalOpen(true)}
-          />
-        )}
+            {route.view === 'nostr-thread' && (
+              <NostrThreadPage
+                eventId={route.eventId}
+                onNavigate={navigate}
+                onOpenAuth={() => setAuthModalOpen(true)}
+              />
+            )}
 
-        {route.view === 'category' && (
-          <CategoryPage
-            slug={route.slug}
-            onNavigate={navigate}
-            onOpenAuth={() => setAuthModalOpen(true)}
-            onOpenNewTopic={(slug) => setNewTopicCategory(slug)}
-          />
-        )}
+            {route.view === 'nostr-profile' && (
+              <NostrProfilePage
+                pubkeyParam={route.pubkeyParam}
+                onNavigate={navigate}
+                onOpenAuth={() => setAuthModalOpen(true)}
+              />
+            )}
 
-        {route.view === 'topic' && (
-          <TopicPage
-            topicId={route.topicId}
-            targetPostId={route.targetPostId}
-            focusTrigger={focusTrigger}
-            onNavigate={navigate}
-            onOpenAuth={() => setAuthModalOpen(true)}
-          />
-        )}
+            {route.view === 'category' && (
+              <CategoryPage
+                slug={route.slug}
+                onNavigate={navigate}
+                onOpenAuth={() => setAuthModalOpen(true)}
+                onOpenNewTopic={(slug) => setNewTopicCategory(slug)}
+              />
+            )}
 
-        {route.view === 'profile' && (
-          <ProfilePage
-            pubkeyParam={route.pubkeyParam}
-            onNavigate={navigate}
-            onOpenAuth={() => setAuthModalOpen(true)}
-          />
-        )}
+            {route.view === 'topic' && (
+              <TopicPage
+                topicId={route.topicId}
+                targetPostId={route.targetPostId}
+                focusTrigger={focusTrigger}
+                onNavigate={navigate}
+                onOpenAuth={() => setAuthModalOpen(true)}
+              />
+            )}
 
-        {route.view === 'messages' && (
-          <MessagesPage
-            peerPubkeyParam={route.peerPubkeyParam}
-            onNavigate={navigate}
-            onOpenAuth={() => setAuthModalOpen(true)}
-          />
-        )}
+            {route.view === 'profile' && (
+              <ProfilePage
+                pubkeyParam={route.pubkeyParam}
+                onNavigate={navigate}
+                onOpenAuth={() => setAuthModalOpen(true)}
+              />
+            )}
 
-        {route.view === 'trade' && (
-          <TradePage
-            initialOrderId={route.orderId}
-            initialTradeId={route.tradeId}
-            initialTab={route.tab}
-            onNavigate={navigate}
-            onOpenAuth={() => setAuthModalOpen(true)}
-          />
-        )}
+            {route.view === 'messages' && (
+              <MessagesPage
+                peerPubkeyParam={route.peerPubkeyParam}
+                onNavigate={navigate}
+                onOpenAuth={() => setAuthModalOpen(true)}
+              />
+            )}
 
-        {route.view === 'access' && <PaywallPage onNavigate={navigate} />}
-      </main>
+            {route.view === 'chat' && (
+              <ChatroomPage
+                groupId={route.groupId}
+                inviteCode={route.inviteCode}
+                onNavigate={navigate}
+                onOpenAuth={() => setAuthModalOpen(true)}
+                onOpenCreateRoom={() => setCreateRoomModalOpen(true)}
+                onOpenModRoom={(gid) => setModRoomGroupId(gid)}
+              />
+            )}
 
-      <Footer onNavigate={navigate} />
+            {route.view === 'trade' && (
+              <TradePage
+                initialOrderId={route.orderId}
+                initialTradeId={route.tradeId}
+                initialTab={route.tab}
+                onNavigate={navigate}
+                onOpenAuth={() => setAuthModalOpen(true)}
+              />
+            )}
+
+            {route.view === 'access' && <PaywallPage onNavigate={navigate} />}
+          </main>
+
+          <Footer onNavigate={navigate} />
+        </div>
+      </div>
 
       <AuthModal
         open={authModalOpen}
@@ -193,6 +223,24 @@ const AppShell: React.FC = () => {
         onClose={() => setNewTopicCategory(null)}
         onCreated={(topicId) => navigate(`/t/${topicId}`)}
       />
+
+      <CreateChatroomModal
+        open={createRoomModalOpen}
+        onClose={() => setCreateRoomModalOpen(false)}
+        onCreated={(gid) => navigate(`/chat/${encodeURIComponent(gid)}`)}
+      />
+
+      <ChatroomAdminModal
+        open={modRoomGroupId !== null}
+        groupId={modRoomGroupId}
+        onClose={() => setModRoomGroupId(null)}
+        onDeleted={(deletedId) => {
+          setModRoomGroupId(null);
+          if (route.view === 'chat' && route.groupId === deletedId) {
+            navigate('/chat');
+          }
+        }}
+      />
     </div>
   );
 };
@@ -204,13 +252,15 @@ export const App: React.FC = () => (
         <AuthProvider>
           <RelayProvider>
             <ForumProvider>
-              <MessagesProvider>
-                <TradeProvider>
-                  <NotificationsProvider>
-                    <AppShell />
-                  </NotificationsProvider>
-                </TradeProvider>
-              </MessagesProvider>
+              <ChatroomsProvider>
+                <MessagesProvider>
+                  <TradeProvider>
+                    <NotificationsProvider>
+                      <AppShell />
+                    </NotificationsProvider>
+                  </TradeProvider>
+                </MessagesProvider>
+              </ChatroomsProvider>
             </ForumProvider>
           </RelayProvider>
         </AuthProvider>

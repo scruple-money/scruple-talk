@@ -163,6 +163,11 @@ export function matchesAnyFilter(event: NostrEvent, filters: readonly NostrFilte
   return false;
 }
 
+export interface CompileFilterOptions {
+  /** Omit the SQL `LIMIT ?` clause so callers can stream rows and enforce `limit` after visibility filtering. */
+  omitLimit?: boolean;
+}
+
 /**
  * Compile a validated NIP-01 filter into a safe parameterized SQL query against
  * `events` and `event_tags` using `COLLATE BINARY` for strict case-sensitive
@@ -174,6 +179,7 @@ export function matchesAnyFilter(event: NostrEvent, filters: readonly NostrFilte
 export function compileFilterToSql(
   filter: NostrFilter,
   maxLimit = DEFAULT_RELAY_LIMITS.max_limit,
+  options: CompileFilterOptions = {},
 ): CompiledSqlQuery | null {
   const effectiveLimit =
     filter.limit !== undefined ? Math.min(filter.limit, maxLimit) : maxLimit;
@@ -234,10 +240,14 @@ export function compileFilterToSql(
     tagFilters.push({ tagName: key.slice(1), values: wantedValues });
   }
 
+  const limitClause = options.omitLimit ? '' : ' LIMIT ?';
+
   if (tagFilters.length === 0) {
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const sql = `SELECT e.id, e.kind, e.created_at, e.raw_json FROM events e ${whereClause} ORDER BY e.created_at DESC, e.id ASC LIMIT ?`;
-    params.push(effectiveLimit);
+    const sql = `SELECT e.id, e.kind, e.created_at, e.raw_json FROM events e ${whereClause} ORDER BY e.created_at DESC, e.id ASC${limitClause}`;
+    if (!options.omitLimit) {
+      params.push(effectiveLimit);
+    }
     return { sql, params };
   }
 
@@ -258,9 +268,11 @@ export function compileFilterToSql(
   });
 
   const allConditions = [...tagConditions, ...conditions];
-  const allParams: SQLInputValue[] = [...tagParams, ...params, effectiveLimit];
+  const allParams: SQLInputValue[] = options.omitLimit
+    ? [...tagParams, ...params]
+    : [...tagParams, ...params, effectiveLimit];
   const joinSql = joins.length > 0 ? ` ${joins.join(' ')}` : '';
-  const sql = `SELECT DISTINCT e.id, e.kind, e.created_at, e.raw_json FROM event_tags et0 INNER JOIN events e ON e.id = et0.event_id${joinSql} WHERE ${allConditions.join(' AND ')} ORDER BY e.created_at DESC, e.id ASC LIMIT ?`;
+  const sql = `SELECT DISTINCT e.id, e.kind, e.created_at, e.raw_json FROM event_tags et0 INNER JOIN events e ON e.id = et0.event_id${joinSql} WHERE ${allConditions.join(' AND ')} ORDER BY e.created_at DESC, e.id ASC${limitClause}`;
 
   return { sql, params: allParams };
 }

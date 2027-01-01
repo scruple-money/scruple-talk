@@ -2,6 +2,7 @@ import {
   DEFAULT_FORUM_CATEGORIES,
   DEFAULT_MIN_PAYMENT_GRAINS_NUMBER,
   DEFAULT_PROFILE_RELAYS,
+  normalizePubkey,
   type AddressAllocator,
   type ForumCategory,
   type HttpHandler,
@@ -111,6 +112,10 @@ export interface CreatePaymentModuleOptions {
   blossomUrl?: string;
   /** Maximum accepted Blossom upload size in bytes. */
   blossomUploadMaxBytes?: number;
+  /** Relay admin pubkeys (npub1... or 64-char hex), exposed via GET /api/config. */
+  adminPubkeys?: readonly string[];
+  /** Relay's 64-char lowercase hex NIP-29 signing pubkey, exposed via GET /api/config. */
+  relayPubkey?: string;
   network?: ScrupleNetwork;
   backendMode?: PaymentBackendMode;
   backend?: PaymentBackend;
@@ -247,6 +252,19 @@ export function createPaymentModule(options: CreatePaymentModuleOptions): Paymen
     env,
   );
 
+  const rawAdminPubkeys =
+    options.adminPubkeys ?? [
+      ...parseCommaList(env.ADMIN_NPUBS),
+      ...parseCommaList(env.ADMIN_PUBKEYS),
+    ];
+  const adminPubkeys = Array.from(
+    new Set(
+      rawAdminPubkeys
+        .map((pk) => normalizePubkey(pk))
+        .filter((pk): pk is string => Boolean(pk)),
+    ),
+  );
+
   const router = createPaymentRouter({
     service,
     relayUrl,
@@ -256,6 +274,8 @@ export function createPaymentModule(options: CreatePaymentModuleOptions): Paymen
     profileRelays,
     blossomUrl: options.blossomUrl,
     blossomUploadMaxBytes: options.blossomUploadMaxBytes,
+    adminPubkeys,
+    relayPubkey: options.relayPubkey ?? '',
     invoiceRateLimit: options.invoiceRateLimit,
   });
 

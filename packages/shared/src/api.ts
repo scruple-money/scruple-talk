@@ -31,6 +31,10 @@ export interface AppConfigResponse {
   blossomUploadMaxBytes: number;
   /** SIP-0002 Scruple eCash admission configuration (mainnet). */
   ecash?: EcashConfigDTO;
+  /** Normalized 64-char lowercase hex pubkeys of relay admins. */
+  adminPubkeys?: string[];
+  /** Relay's 64-char lowercase hex signing pubkey for NIP-29 39000–39003 events. */
+  relayPubkey?: string;
 }
 
 export type InvoiceStatus = 'pending' | 'mempool' | 'confirmed';

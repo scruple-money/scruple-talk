@@ -58,6 +58,8 @@ export function getFallbackAppConfig(): AppConfigResponse {
       acceptedNetworks: ['mainnet'],
       mints: [],
     },
+    adminPubkeys: [],
+    relayPubkey: '',
   };
 }
 

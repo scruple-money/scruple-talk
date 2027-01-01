@@ -10,7 +10,8 @@ export type RouteMatch =
   | { view: 'category'; slug: string }
   | { view: 'topic'; topicId: string; targetPostId?: string }
   | { view: 'profile'; pubkeyParam: string }
-  | { view: 'messages'; peerPubkeyParam?: string };
+  | { view: 'messages'; peerPubkeyParam?: string }
+  | { view: 'chat'; groupId?: string; inviteCode?: string };
 
 export interface NavigateOptions {
   replace?: boolean;
@@ -170,6 +171,22 @@ export function matchRoute(locationStr: string): RouteMatch {
   const dmMatch = clean.match(/^\/messages\/([^/]+)$/);
   if (dmMatch) {
     return { view: 'messages', peerPubkeyParam: safeDecode(dmMatch[1]) };
+  }
+
+  if (clean === '/chat' || clean === '/chatrooms') {
+    const params = new URLSearchParams(rawQuery);
+    const inviteCode = params.get('invite')?.trim() || undefined;
+    return inviteCode ? { view: 'chat', inviteCode } : { view: 'chat' };
+  }
+
+  const chatGroupMatch = clean.match(/^\/(?:chat|chatrooms)\/([^/]+)$/);
+  if (chatGroupMatch) {
+    const groupId = safeDecode(chatGroupMatch[1]);
+    const params = new URLSearchParams(rawQuery);
+    const inviteCode = params.get('invite')?.trim() || undefined;
+    return inviteCode
+      ? { view: 'chat', groupId, inviteCode }
+      : { view: 'chat', groupId };
   }
 
   return { view: 'index' };

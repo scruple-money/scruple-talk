@@ -378,6 +378,7 @@ export interface ScrupleTalkServerOptions {
   clientDistDir?: string;
   startPoller?: boolean;
   seedPubkeys?: string[];
+  adminPubkeys?: readonly string[];
   paymentOptions?: Omit<CreatePaymentModuleOptions, 'db'>;
   relayOptions?: Partial<Omit<RelayModuleConfig, 'db' | 'relayPublicUrl'>>;
   blossomOptions?: {
@@ -533,13 +534,27 @@ export async function createScrupleTalkServer(
       ? Number(options.paymentOptions.requiredGrains)
       : parseIntOrDefault(env.SCRUPLE_MIN_PAYMENT_GRAINS, DEFAULT_MIN_PAYMENT_GRAINS_NUMBER);
 
+  const adminPubkeys = Array.from(
+    new Set(
+      [
+        ...(options.adminPubkeys ?? []),
+        ...(options.relayOptions?.adminPubkeys ?? []),
+        ...(options.paymentOptions?.adminPubkeys ?? []),
+        ...parseCommaList(env.ADMIN_NPUBS),
+        ...parseCommaList(env.ADMIN_PUBKEYS),
+      ]
+        .map((pk) => normalizePubkey(pk))
+        .filter((pk): pk is string => Boolean(pk)),
+    ),
+  );
+
   const seedPubkeys = Array.from(
     new Set([
       ...(options.seedPubkeys ?? []),
       ...(options.paymentOptions?.seedPubkeys ?? []),
       ...parseCommaList(env.WHITELIST_SEED_PUBKEYS),
       ...parseCommaList(env.WHITELIST_SEED_NPUBS),
-      ...parseCommaList(env.ADMIN_NPUBS),
+      ...adminPubkeys,
     ]),
   );
 
@@ -568,6 +583,7 @@ export async function createScrupleTalkServer(
       [
         ...(options.blossomOptions?.adminPubkeys ?? []),
         ...parseCommaList(env.BLOSSOM_ADMIN_PUBKEYS),
+        ...adminPubkeys,
       ]
         .map((pk) => normalizePubkey(pk))
         .filter((pk): pk is string => Boolean(pk)),
@@ -607,22 +623,13 @@ export async function createScrupleTalkServer(
       : `${configuredPublicUrl ?? httpUrl}${blossomMountPath === '/' ? '' : blossomMountPath}`
     : undefined;
 
-  const payment = createPaymentModule({
-    ...options.paymentOptions,
-    db,
-    env,
-    relayUrl: options.paymentOptions?.relayUrl ?? relayPublicUrl,
-    requiredGrains,
-    seedPubkeys,
-    blossomUrl: blossomUrlForConfig,
-    blossomUploadMaxBytes: blossomEnabled ? blossomMaxUploadBytes : 0,
-  });
-
   const authWindowSeconds =
     options.relayOptions?.authWindowSeconds ??
     parseIntOrDefault(env.AUTH_WINDOW_SECONDS, 600);
 
-  const effectiveWhitelistStore = options.relayOptions?.whitelistStore ?? payment.store;
+  const relaySecretKey =
+    options.relayOptions?.relaySecretKey ??
+    (env.RELAY_SECRET_KEY?.trim() || undefined);
 
   const relay = createRelayModule({
     ...options.relayOptions,
@@ -631,7 +638,8 @@ export async function createScrupleTalkServer(
     additionalAllowedRelayUrls: allowedRelayUrls,
     wsPaths: options.relayOptions?.wsPaths ?? ['/', '/ws'],
     authWindowSeconds,
-    whitelistStore: effectiveWhitelistStore,
+    adminPubkeys,
+    relaySecretKey,
     nip11: {
       name: env.RELAY_NAME?.trim() || 'Scruple Talk',
       description: env.RELAY_DESCRIPTION?.trim() || undefined,
@@ -643,6 +651,21 @@ export async function createScrupleTalkServer(
       ...options.relayOptions?.nip11,
     },
   });
+
+  const payment = createPaymentModule({
+    ...options.paymentOptions,
+    db,
+    env,
+    relayUrl: options.paymentOptions?.relayUrl ?? relayPublicUrl,
+    requiredGrains,
+    seedPubkeys,
+    blossomUrl: blossomUrlForConfig,
+    blossomUploadMaxBytes: blossomEnabled ? blossomMaxUploadBytes : 0,
+    adminPubkeys,
+    relayPubkey: options.paymentOptions?.relayPubkey ?? relay.relayPubkey,
+  });
+
+  const effectiveWhitelistStore = options.relayOptions?.whitelistStore ?? payment.store;
 
   const analyticsCategories = options.paymentOptions?.categories ?? DEFAULT_FORUM_CATEGORIES;
   const analytics = new AnalyticsService(db, analyticsCategories);

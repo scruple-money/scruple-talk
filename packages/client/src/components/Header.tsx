@@ -3,6 +3,7 @@ import { truncateNpub } from '@scruple-talk/shared';
 import { copyToClipboard } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
 import { useAuth } from '../state/AuthContext';
+import { useOptionalChatrooms } from '../state/ChatroomsContext';
 import { useMessages } from '../state/MessagesContext';
 import { usePreferences } from '../state/PreferencesContext';
 import { useRelay } from '../state/RelayContext';
@@ -30,6 +31,9 @@ export const Header: React.FC<HeaderProps> = ({
   const { pubkey, npub, mode, disconnect } = useAuth();
   const { connectionState, isWhitelistedConnected, isRestricted, reconnect } = useRelay();
   const { totalUnreadDms } = useMessages();
+  const chatrooms = useOptionalChatrooms();
+  const totalUnreadChatrooms = chatrooms?.totalUnreadChatrooms ?? 0;
+  const isAdmin = chatrooms?.isAdmin ?? false;
   const trade = useOptionalTrade();
   const tradeActionCount = trade?.actionNeededCount ?? 0;
   const { nextTheme, cycleTheme } = useTheme();
@@ -94,9 +98,15 @@ export const Header: React.FC<HeaderProps> = ({
 
   const isLoggedIn = Boolean(pubkey);
   const displayName = pubkey ? getDisplayName(pubkey, profile) : '';
-  const hasMenuBadges = isLoggedIn && (totalUnreadDms > 0 || tradeActionCount > 0);
+  const hasMenuBadges =
+    isLoggedIn && (totalUnreadDms > 0 || tradeActionCount > 0 || totalUnreadChatrooms > 0);
   const isForumsActive =
     currentPath === '/' || currentPath.startsWith('/c/') || currentPath.startsWith('/t/');
+  const isChatActive =
+    currentPath === '/chat' ||
+    currentPath.startsWith('/chat/') ||
+    currentPath === '/chatrooms' ||
+    currentPath.startsWith('/chatrooms/');
   const isTradeActive =
     currentPath === '/trade' || currentPath.startsWith('/trade/');
   const isLeaderboardsActive =
@@ -136,6 +146,23 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={(e) => navClick(e, '/latest')}
           >
             LATEST
+          </a>
+          <a
+            href="/chat"
+            className={`nav-link nav-link-messages ${isChatActive ? 'active' : ''}`}
+            data-testid="nav-chatrooms-link"
+            onClick={(e) => navClick(e, '/chat')}
+          >
+            CHATROOMS
+            {isLoggedIn && totalUnreadChatrooms > 0 && (
+              <span
+                className="nav-unread-count"
+                data-testid="nav-chatrooms-unread-count"
+                aria-label={`${totalUnreadChatrooms} unread chatroom messages`}
+              >
+                {totalUnreadChatrooms}
+              </span>
+            )}
           </a>
           <a
             href="/trade"
@@ -310,6 +337,14 @@ export const Header: React.FC<HeaderProps> = ({
               >
                 <Avatar pubkey={pubkey} profile={profile} size={22} />
                 <span className="profile-pill-name">{displayName}</span>
+                {isAdmin && (
+                  <span
+                    className="badge badge-rust header-admin-badge"
+                    data-testid="header-admin-badge"
+                  >
+                    ADMIN
+                  </span>
+                )}
                 <span
                   className={`status-dot ${
                     isWhitelistedConnected
@@ -352,6 +387,11 @@ export const Header: React.FC<HeaderProps> = ({
                     )}
                     <div className="profile-dropdown-npub">{truncateNpub(npub, 16, 10)}</div>
                     <div style={{ marginTop: '0.45rem', display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                      {isAdmin && (
+                        <span className="badge badge-rust" data-testid="dropdown-admin-badge">
+                          ADMIN
+                        </span>
+                      )}
                       <span className="badge badge-neutral">
                         {mode === 'nip46' ? 'NIP-46 BUNKER' : 'NIP-07 EXT'}
                       </span>
@@ -484,12 +524,28 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="label">Latest Topics</span>
             </a>
             <a
+              href="/chat"
+              className="mobile-nav-link"
+              data-testid="mobile-nav-chatrooms-link"
+              onClick={(e) => navClick(e, '/chat')}
+            >
+              <span className="idx">03</span>
+              <span className="label">
+                Chatrooms
+                {isLoggedIn && totalUnreadChatrooms > 0 && (
+                  <span className="nav-unread-count mobile-unread-count">
+                    {totalUnreadChatrooms}
+                  </span>
+                )}
+              </span>
+            </a>
+            <a
               href="/trade"
               className="mobile-nav-link"
               data-testid="mobile-nav-trade-link"
               onClick={(e) => navClick(e, '/trade')}
             >
-              <span className="idx">03</span>
+              <span className="idx">04</span>
               <span className="label">
                 Trade
                 {isLoggedIn && tradeActionCount > 0 && (
@@ -505,7 +561,7 @@ export const Header: React.FC<HeaderProps> = ({
               data-testid="mobile-nav-leaderboards-link"
               onClick={(e) => navClick(e, '/leaderboards')}
             >
-              <span className="idx">04</span>
+              <span className="idx">05</span>
               <span className="label">Leaderboards</span>
             </a>
             <a
@@ -514,7 +570,7 @@ export const Header: React.FC<HeaderProps> = ({
               data-testid="mobile-nav-nostr-link"
               onClick={(e) => navClick(e, '/nostr')}
             >
-              <span className="idx">05</span>
+              <span className="idx">06</span>
               <span className="label">Nostr Dashboard</span>
             </a>
             {isLoggedIn && (
@@ -523,7 +579,7 @@ export const Header: React.FC<HeaderProps> = ({
                 className="mobile-nav-link"
                 onClick={(e) => navClick(e, '/messages')}
               >
-                <span className="idx">06</span>
+                <span className="idx">07</span>
                 <span className="label">
                   Messages
                   {totalUnreadDms > 0 && (
@@ -535,7 +591,7 @@ export const Header: React.FC<HeaderProps> = ({
               </a>
             )}
             <a href="/access" className="mobile-nav-link" onClick={(e) => navClick(e, '/access')}>
-              <span className="idx">{isLoggedIn ? '07' : '06'}</span>
+              <span className="idx">{isLoggedIn ? '08' : '07'}</span>
               <span className="label">Admission &amp; Whitelist</span>
             </a>
           </div>
