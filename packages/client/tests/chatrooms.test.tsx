@@ -1408,6 +1408,156 @@ describe('NIP-29 Chatrooms routes, sidebar, admin-only gating, messaging & moder
     expect(drawer.querySelectorAll('.chatrooms-room-icon .chatrooms-hash-glyph').length).toBe(1);
   });
 
+  it('fails closed when config.relayPubkey is empty and subscribes once relayPubkey loads', () => {
+    setUser('member');
+    configState.config.relayPubkey = '';
+
+    act(() => {
+      root.render(
+        <ChatroomsProvider>
+          <ChatroomsSidebar
+            currentPath="/"
+            onNavigate={vi.fn()}
+            onOpenAuth={vi.fn()}
+            onOpenCreateRoom={vi.fn()}
+            onOpenModRoom={vi.fn()}
+          />
+        </ChatroomsProvider>,
+      );
+    });
+
+    // Directory subscription is withheld until relayPubkey is known
+    expect(activeSubs.find((s) => s.subId === 'chatrooms-directory')).toBeUndefined();
+
+    // Once relayPubkey loads, directory subscription opens and verifies events
+    configState.config.relayPubkey = RELAY_PK;
+    act(() => {
+      root.render(
+        <ChatroomsProvider>
+          <ChatroomsSidebar
+            currentPath="/"
+            onNavigate={vi.fn()}
+            onOpenAuth={vi.fn()}
+            onOpenCreateRoom={vi.fn()}
+            onOpenModRoom={vi.fn()}
+          />
+        </ChatroomsProvider>,
+      );
+    });
+
+    expect(activeSubs.find((s) => s.subId === 'chatrooms-directory')).toBeDefined();
+    act(() => {
+      emitToSub('chatrooms-directory', [
+        makeEvent({
+          id: 'meta-valid-after-load',
+          kind: NOSTR_KINDS.GROUP_METADATA,
+          pubkey: RELAY_PK,
+          created_at: NOW_SEC - 10,
+          tags: [['d', 'general'], ['name', 'General'], ['public']],
+        }),
+      ]);
+    });
+    expect(container.textContent).toContain('General');
+  });
+
+  it('immediately revokes composer & hides private messages / hidden room when live 39002 removes current user', () => {
+    setUser('member');
+
+    act(() => {
+      root.render(
+        <ChatroomsProvider>
+          <ChatroomsSidebar
+            currentPath="/chat/secret-room"
+            onNavigate={vi.fn()}
+            onOpenAuth={vi.fn()}
+            onOpenCreateRoom={vi.fn()}
+            onOpenModRoom={vi.fn()}
+          />
+          <ChatroomPage
+            groupId="secret-room"
+            onNavigate={vi.fn()}
+            onOpenAuth={vi.fn()}
+            onOpenCreateRoom={vi.fn()}
+            onOpenModRoom={vi.fn()}
+          />
+        </ChatroomsProvider>,
+      );
+    });
+
+    // Member is initially admitted to a private room with a message
+    act(() => {
+      emitToSub('chatrooms-directory', [
+        makeEvent({
+          id: 'meta-secret-1',
+          kind: NOSTR_KINDS.GROUP_METADATA,
+          pubkey: RELAY_PK,
+          created_at: NOW_SEC - 200,
+          tags: [['d', 'secret-room'], ['name', 'Secret Room'], ['private'], ['closed']],
+        }),
+        makeEvent({
+          id: 'members-secret-1',
+          kind: NOSTR_KINDS.GROUP_MEMBERS,
+          pubkey: RELAY_PK,
+          created_at: NOW_SEC - 190,
+          tags: [['d', 'secret-room'], ['p', ADMIN_PK], ['p', ALICE_PK]],
+        }),
+        makeEvent({
+          id: 'meta-hidden-1',
+          kind: NOSTR_KINDS.GROUP_METADATA,
+          pubkey: RELAY_PK,
+          created_at: NOW_SEC - 200,
+          tags: [['d', 'ghost-room'], ['name', 'Ghost Room'], ['private'], ['hidden']],
+        }),
+        makeEvent({
+          id: 'members-hidden-1',
+          kind: NOSTR_KINDS.GROUP_MEMBERS,
+          pubkey: RELAY_PK,
+          created_at: NOW_SEC - 190,
+          tags: [['d', 'ghost-room'], ['p', ADMIN_PK], ['p', ALICE_PK]],
+        }),
+      ]);
+      emitToSub('chatroom-room-secret-room', [
+        makeEvent({
+          id: 'msg-secret-1',
+          kind: NOSTR_KINDS.GROUP_CHAT_MESSAGE,
+          pubkey: ADMIN_PK,
+          created_at: NOW_SEC - 100,
+          tags: [['-'], ['h', 'secret-room']],
+          content: 'Members-only briefing',
+        }),
+      ]);
+    });
+
+    expect(container.textContent).toContain('Members-only briefing');
+    expect(container.textContent).toContain('Ghost Room');
+    expect(container.querySelector('[data-testid="chatroom-composer-input"]')).not.toBeNull();
+
+    // Relay broadcasts updated 39002 removing Alice from both rooms
+    act(() => {
+      emitToSub('chatrooms-directory', [
+        makeEvent({
+          id: 'members-secret-2',
+          kind: NOSTR_KINDS.GROUP_MEMBERS,
+          pubkey: RELAY_PK,
+          created_at: NOW_SEC - 10,
+          tags: [['d', 'secret-room'], ['p', ADMIN_PK]],
+        }),
+        makeEvent({
+          id: 'members-hidden-2',
+          kind: NOSTR_KINDS.GROUP_MEMBERS,
+          pubkey: RELAY_PK,
+          created_at: NOW_SEC - 10,
+          tags: [['d', 'ghost-room'], ['p', ADMIN_PK]],
+        }),
+      ]);
+    });
+
+    // Private room composer & messages immediately disappear; hidden room disappears from sidebar
+    expect(container.querySelector('[data-testid="chatroom-composer-input"]')).toBeNull();
+    expect(container.textContent).not.toContain('Members-only briefing');
+    expect(container.textContent).not.toContain('Ghost Room');
+  });
+
   it('defines responsive sidebar dimensions (264px / 48px), mobile hiding, reduced-motion, and iOS input sizing in chatrooms.css', () => {
     const css = fs.readFileSync(
       path.resolve(__dirname, '../src/styles/chatrooms.css'),

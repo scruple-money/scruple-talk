@@ -35,6 +35,9 @@ export const MULTIPLE_H_TAGS_MESSAGE = 'invalid: event must have at most one h t
 
 export const CANNOT_REMOVE_ADMIN_MESSAGE = 'restricted: cannot remove relay admin';
 
+export const CANNOT_DELETE_MODERATION_EVENT_MESSAGE =
+  'restricted: moderation and group metadata events cannot be deleted with kind 9005';
+
 export const BANNED_FROM_GROUP_MESSAGE = 'restricted: you are banned from this group';
 
 export const MEMBERSHIP_REQUIRED_MESSAGE =
@@ -243,9 +246,10 @@ export class Nip29Manager {
   private readonly stmtUpsertInvite: StatementSync;
   private readonly stmtIncrementInviteUses: StatementSync;
   private readonly stmtClearInvites: StatementSync;
-  private readonly stmtMaxAddressableTs: StatementSync;
+  private readonly stmtMaxAddressableTsAnyPubkey: StatementSync;
   private readonly stmtMaxDeleteGroupTs: StatementSync;
   private readonly stmtGetLatestAddressableRaw: StatementSync;
+  private readonly stmtDeleteStaleSignerMetadata: StatementSync;
   private readonly stmtDeleteEventById: StatementSync;
   private readonly stmtInsertTombstone: StatementSync;
   private readonly stmtDeleteGroupMetadataEvents: StatementSync;
@@ -362,8 +366,8 @@ export class Nip29Manager {
     this.stmtClearInvites = this.db.prepare(
       'DELETE FROM nip29_group_invites WHERE group_id = ?',
     );
-    this.stmtMaxAddressableTs = this.db.prepare(
-      'SELECT MAX(created_at) AS max_ts FROM events WHERE pubkey = ? AND kind = ? AND d_tag = ?',
+    this.stmtMaxAddressableTsAnyPubkey = this.db.prepare(
+      'SELECT MAX(created_at) AS max_ts FROM events WHERE kind = ? AND d_tag = ?',
     );
     this.stmtMaxDeleteGroupTs = this.db.prepare(
       `SELECT MAX(e.created_at) AS max_ts
@@ -378,6 +382,10 @@ export class Nip29Manager {
        WHERE pubkey = ? AND kind = ? AND d_tag = ?
        ORDER BY created_at DESC, id ASC
        LIMIT 1`,
+    );
+    this.stmtDeleteStaleSignerMetadata = this.db.prepare(
+      `DELETE FROM events
+       WHERE kind IN (39000, 39001, 39002, 39003) AND d_tag = ? AND pubkey != ?`,
     );
     this.stmtDeleteEventById = this.db.prepare('DELETE FROM events WHERE id = ?');
     this.stmtInsertTombstone = this.db.prepare(
@@ -397,7 +405,7 @@ export class Nip29Manager {
          )`,
     );
 
-    this.syncGroupAdminsOnStartup();
+    this.syncGroupMetadataOnStartup();
   }
 
   private loadOrGenerateSecretKey(explicit?: Uint8Array | string): Uint8Array {
@@ -486,37 +494,79 @@ export class Nip29Manager {
   }
 
   /**
-   * On startup, ensure every active group's `39001` (`Group Admins`) event
-   * matches the current configured `adminPubkeys`.
+   * On startup, ensure every active group has fresh `39000`–`39003` addressable
+   * metadata events signed by the current `relayPubkey` (purging any stale events
+   * signed by a rotated `RELAY_SECRET_KEY`) and that `39001` (`Group Admins`)
+   * matches the currently configured `adminPubkeys`.
    */
-  private syncGroupAdminsOnStartup(): void {
+  private syncGroupMetadataOnStartup(): void {
     const activeRows = this.stmtListActiveGroupIds.all() as unknown as Array<{
       group_id: string;
     }>;
+    const metadataKinds = [
+      NOSTR_KINDS.GROUP_METADATA,
+      NOSTR_KINDS.GROUP_ADMINS,
+      NOSTR_KINDS.GROUP_MEMBERS,
+      NOSTR_KINDS.GROUP_ROLES,
+    ] as const;
+
     for (const { group_id: groupId } of activeRows) {
-      const existingRaw = this.stmtGetLatestAddressableRaw.get(
+      const group = this.getGroup(groupId);
+      if (!group) continue;
+
+      // Capture max prior timestamps across all signers before purging rotated-key
+      // rows so newly signed metadata events strictly advance `created_at`.
+      for (const kind of metadataKinds) {
+        const maxRow = this.stmtMaxAddressableTsAnyPubkey.get(kind, groupId) as
+          | { max_ts: number | null }
+          | undefined;
+        if (maxRow && maxRow.max_ts !== null && maxRow.max_ts !== undefined) {
+          const ts = Number(maxRow.max_ts);
+          const cacheKey = `${kind}:${groupId}`;
+          const prev = this.lastEmittedTimestamp.get(cacheKey);
+          this.lastEmittedTimestamp.set(cacheKey, prev === undefined ? ts : Math.max(prev, ts));
+        }
+      }
+
+      this.stmtDeleteStaleSignerMetadata.run(groupId, this.relayPubkey);
+
+      if (!this.stmtGetLatestAddressableRaw.get(this.relayPubkey, NOSTR_KINDS.GROUP_METADATA, groupId)) {
+        this.emitAndStoreGroupMetadata(group);
+      }
+
+      const existingAdminsRaw = this.stmtGetLatestAddressableRaw.get(
         this.relayPubkey,
         NOSTR_KINDS.GROUP_ADMINS,
         groupId,
       ) as { raw_json: string } | undefined;
 
-      let needsSync = true;
-      if (existingRaw) {
+      let needsAdminsSync = true;
+      if (existingAdminsRaw) {
         try {
-          const parsed = parseGroupAdminsEvent(JSON.parse(existingRaw.raw_json) as NostrEvent);
+          const parsed = parseGroupAdminsEvent(
+            JSON.parse(existingAdminsRaw.raw_json) as NostrEvent,
+          );
           if (parsed) {
             const storedAdmins = new Set(parsed.admins.map((a) => a.pubkey));
             if (setsEqual(storedAdmins, this.adminPubkeySet)) {
-              needsSync = false;
+              needsAdminsSync = false;
             }
           }
         } catch {
-          needsSync = true;
+          needsAdminsSync = true;
         }
       }
 
-      if (needsSync) {
+      if (needsAdminsSync) {
         this.emitAndStoreGroupAdmins(groupId);
+      }
+
+      if (!this.stmtGetLatestAddressableRaw.get(this.relayPubkey, NOSTR_KINDS.GROUP_MEMBERS, groupId)) {
+        this.emitAndStoreGroupMembers(groupId);
+      }
+
+      if (!this.stmtGetLatestAddressableRaw.get(this.relayPubkey, NOSTR_KINDS.GROUP_ROLES, groupId)) {
+        this.emitAndStoreGroupRoles(groupId);
       }
     }
   }
@@ -526,7 +576,7 @@ export class Nip29Manager {
     const cacheKey = `${kind}:${groupId}`;
     let prevMax = this.lastEmittedTimestamp.get(cacheKey);
 
-    const dbRow = this.stmtMaxAddressableTs.get(this.relayPubkey, kind, groupId) as
+    const dbRow = this.stmtMaxAddressableTsAnyPubkey.get(kind, groupId) as
       | { max_ts: number | null }
       | undefined;
     if (dbRow && dbRow.max_ts !== null && dbRow.max_ts !== undefined) {
@@ -688,8 +738,19 @@ export class Nip29Manager {
       for (const groupId of groupIds) {
         const group = this.getGroupIncludingDeleted(groupId);
         if (group && group.isHidden) {
+          let extraAllowed = false;
+          if (extraAllowedPubkeys) {
+            for (const pk of authedPubkeys) {
+              if (extraAllowedPubkeys.has(pk)) {
+                extraAllowed = true;
+                break;
+              }
+            }
+          }
           const allowed =
-            this.hasAnyAdmin(authedPubkeys) || this.hasAnyMember(groupId, authedPubkeys);
+            this.hasAnyAdmin(authedPubkeys) ||
+            this.hasAnyMember(groupId, authedPubkeys) ||
+            extraAllowed;
           if (!allowed) return false;
         }
       }
@@ -1082,13 +1143,16 @@ export class Nip29Manager {
 
     this.eventStore.saveEvent(event);
     const evMembers = this.emitAndStoreGroupMembers(groupId);
-    const onboarding = this.buildHiddenGroupOnboardingBroadcasts(group, targetPk);
+    const removedRecipient = new Set<string>([targetPk]);
 
     return {
       handled: true,
       ok: true,
       message: '',
-      broadcasts: [...onboarding, { event }, { event: evMembers }],
+      broadcasts: [
+        { event, extraAllowedPubkeys: removedRecipient },
+        { event: evMembers, extraAllowedPubkeys: removedRecipient },
+      ],
     };
   }
 
@@ -1121,23 +1185,28 @@ export class Nip29Manager {
       };
     }
 
+    const deletableTargets: NostrEvent[] = [];
+    for (const targetId of targetIds) {
+      const target = this.eventStore.getEventById(targetId);
+      if (!target) continue;
+      if (isNip29MetadataKind(target.kind) || isNip29ModerationKind(target.kind)) {
+        return {
+          handled: true,
+          ok: false,
+          message: CANNOT_DELETE_MODERATION_EVENT_MESSAGE,
+        };
+      }
+      const targetHTags = extractAllTagValues(target, 'h');
+      const belongsToGroup = targetHTags.length === 1 && targetHTags[0] === groupId;
+      if (!belongsToGroup) continue;
+      deletableTargets.push(target);
+    }
+
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      for (const targetId of targetIds) {
-        const target = this.eventStore.getEventById(targetId);
-        if (!target) continue;
-        if (
-          isNip29MetadataKind(target.kind) ||
-          target.kind === NOSTR_KINDS.GROUP_DELETE_EVENT
-        ) {
-          continue;
-        }
-        const targetHTags = extractAllTagValues(target, 'h');
-        const belongsToGroup = targetHTags.length === 1 && targetHTags[0] === groupId;
-        if (!belongsToGroup) continue;
-
-        this.stmtDeleteEventById.run(targetId);
-        this.stmtInsertTombstone.run(targetId, target.pubkey, event.id, event.created_at);
+      for (const target of deletableTargets) {
+        this.stmtDeleteEventById.run(target.id);
+        this.stmtInsertTombstone.run(target.id, target.pubkey, event.id, event.created_at);
       }
       this.db.exec('COMMIT');
     } catch (err) {
@@ -1287,8 +1356,14 @@ export class Nip29Manager {
     let addedMember = false;
 
     if (!group.isClosed) {
-      this.stmtInsertMemberIgnore.run(group.groupId, event.pubkey, '[]', event.pubkey, nowSec);
-      addedMember = true;
+      const result = this.stmtInsertMemberIgnore.run(
+        group.groupId,
+        event.pubkey,
+        '[]',
+        event.pubkey,
+        nowSec,
+      );
+      addedMember = Number(result.changes) > 0;
     } else if (code !== null) {
       this.db.exec('BEGIN IMMEDIATE');
       try {
@@ -1336,18 +1411,27 @@ export class Nip29Manager {
   }
 
   private handleLeaveRequest(event: NostrEvent, group: Nip29GroupRecord): Nip29EventResult {
+    let removedMember = false;
     if (!this.isAdmin(event.pubkey)) {
-      this.stmtDeleteMember.run(group.groupId, event.pubkey);
+      const result = this.stmtDeleteMember.run(group.groupId, event.pubkey);
+      removedMember = Number(result.changes) > 0;
     }
 
     this.eventStore.saveEvent(event);
-    const evMembers = this.emitAndStoreGroupMembers(group.groupId);
+    const leavingRecipient = new Set<string>([event.pubkey]);
+    const broadcasts: Nip29BroadcastItem[] = [
+      { event, extraAllowedPubkeys: leavingRecipient },
+    ];
+    if (removedMember) {
+      const evMembers = this.emitAndStoreGroupMembers(group.groupId);
+      broadcasts.push({ event: evMembers, extraAllowedPubkeys: leavingRecipient });
+    }
 
     return {
       handled: true,
       ok: true,
       message: '',
-      broadcasts: [{ event }, { event: evMembers }],
+      broadcasts,
     };
   }
 }

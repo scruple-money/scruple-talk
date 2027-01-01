@@ -31,6 +31,7 @@ import {
 import {
   ADMIN_ONLY_MODERATION_MESSAGE,
   BANNED_FROM_GROUP_MESSAGE,
+  CANNOT_DELETE_MODERATION_EVENT_MESSAGE,
   CANNOT_REMOVE_ADMIN_MESSAGE,
   FORGED_GROUP_METADATA_MESSAGE,
   GROUP_ALREADY_EXISTS_MESSAGE,
@@ -1363,5 +1364,305 @@ describe('@scruple-talk/relay — NIP-29 Relay-Managed Chatrooms Engine', () => 
 
     // Carol STILL received NOTHING
     await carolWs.expectNoMessage((m) => m[0] === 'EVENT' && m[1] === 'carol-dir');
+  });
+
+  it('delivers live 9001/9022 and updated 39002 (without onboarding) to removed or leaving members of private/hidden rooms while blocking non-members', async () => {
+    const admin = createTestUser();
+    const alice = createTestUser();
+    const bob = createTestUser();
+    const carol = createTestUser();
+    const inst = await bootRelay({
+      adminPubkeys: [admin.pk],
+      seedPubkeys: [admin.pk, alice.pk, bob.pk, carol.pk],
+    });
+
+    const adminWs = await connectAndAuth(inst, admin);
+    const aliceWs = await connectAndAuth(inst, alice);
+    const bobWs = await connectAndAuth(inst, bob);
+    const carolWs = await connectAndAuth(inst, carol);
+
+    expect(
+      (
+        await adminWs.publish(
+          admin.sign(
+            buildGroupCreateTemplate({
+              groupId: 'inner-circle',
+              name: 'Inner Circle',
+              isPrivate: true,
+              isClosed: true,
+              isHidden: true,
+            }),
+          ),
+        )
+      )[2],
+    ).toBe(true);
+    expect(
+      (
+        await adminWs.publish(
+          admin.sign(buildGroupPutUserTemplate({ groupId: 'inner-circle', targetPubkey: alice.pk })),
+        )
+      )[2],
+    ).toBe(true);
+    expect(
+      (
+        await adminWs.publish(
+          admin.sign(buildGroupPutUserTemplate({ groupId: 'inner-circle', targetPubkey: bob.pk })),
+        )
+      )[2],
+    ).toBe(true);
+
+    const watchFilter = { kinds: [39000, 39001, 39002, 39003, 9001, 9022] };
+    await aliceWs.query('alice-watch', watchFilter);
+    await bobWs.query('bob-watch', watchFilter);
+    await carolWs.query('carol-watch', watchFilter);
+
+    // 1. Admin removes/bans Alice via 9001 -> Alice receives live 9001 + updated 39002 (NO 39000/39001/39003 onboarding!)
+    const removeAliceEv = admin.sign(
+      buildGroupRemoveUserTemplate({
+        groupId: 'inner-circle',
+        targetPubkey: alice.pk,
+        ban: true,
+        reason: 'revoked',
+      }),
+    );
+    expect((await adminWs.publish(removeAliceEv))[2]).toBe(true);
+
+    const aliceLive: NostrEvent[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      const frame = await aliceWs.nextMessage((m) => m[0] === 'EVENT' && m[1] === 'alice-watch');
+      aliceLive.push(frame[2] as NostrEvent);
+    }
+    expect(aliceLive.map((e) => e.kind).sort((a, b) => a - b)).toEqual([9001, 39002]);
+    expect(parseGroupMembersEvent(aliceLive.find((e) => e.kind === 39002)!)?.members).not.toContain(
+      alice.pk,
+    );
+    // Ensure NO stray 39000/39001/39003 onboarding events were sent to removed Alice
+    await aliceWs.expectNoMessage((m) => m[0] === 'EVENT' && m[1] === 'alice-watch');
+    // Non-member Carol received nothing
+    await carolWs.expectNoMessage((m) => m[0] === 'EVENT' && m[1] === 'carol-watch');
+    // Subsequent REQ by removed Alice returns empty
+    expect(
+      await aliceWs.query('alice-after-remove', {
+        kinds: [39000, 39002, 9001],
+        '#d': ['inner-circle'],
+      }),
+    ).toEqual([]);
+
+    // Drain Bob's live notifications from Alice's removal before testing Bob's leave
+    for (let i = 0; i < 2; i += 1) {
+      await bobWs.nextMessage((m) => m[0] === 'EVENT' && m[1] === 'bob-watch');
+    }
+
+    // 2. Bob leaves hidden/private room via 9022 -> Bob receives live 9022 + updated 39002
+    const bobLeaveEv = bob.sign(
+      buildGroupLeaveRequestTemplate({ groupId: 'inner-circle', reason: 'stepping out' }),
+    );
+    expect((await bobWs.publish(bobLeaveEv))[2]).toBe(true);
+
+    const bobLive: NostrEvent[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      const frame = await bobWs.nextMessage((m) => m[0] === 'EVENT' && m[1] === 'bob-watch');
+      bobLive.push(frame[2] as NostrEvent);
+    }
+    expect(bobLive.map((e) => e.kind).sort((a, b) => a - b)).toEqual([9022, 39002]);
+    expect(parseGroupMembersEvent(bobLive.find((e) => e.kind === 39002)!)?.members).not.toContain(
+      bob.pk,
+    );
+    await carolWs.expectNoMessage((m) => m[0] === 'EVENT' && m[1] === 'carol-watch');
+
+    // 3. Non-member Carol sending fake 9022 does NOT receive 39002 member roster of hidden room
+    const carolFakeLeave = carol.sign(buildGroupLeaveRequestTemplate({ groupId: 'inner-circle' }));
+    expect((await carolWs.publish(carolFakeLeave))[2]).toBe(true);
+    const carolOwnLeave = await carolWs.nextMessage(
+      (m) => m[0] === 'EVENT' && m[1] === 'carol-watch',
+    );
+    expect((carolOwnLeave[2] as NostrEvent).id).toBe(carolFakeLeave.id);
+    await carolWs.expectNoMessage(
+      (m) => m[0] === 'EVENT' && m[1] === 'carol-watch' && (m[2] as NostrEvent).kind === 39002,
+    );
+  });
+
+  it('re-signs 39000/39001/39002/39003 and purges stale old-signer metadata when RELAY_SECRET_KEY rotates', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'scruple-nip29-rotate-'));
+    tempDirs.push(tmpDir);
+    const dbPath = join(tmpDir, 'relay.sqlite');
+
+    const admin = createTestUser();
+    const alice = createTestUser();
+    const sk1 = generateSecretKey();
+    const pk1 = getPublicKey(sk1);
+    const sk2 = generateSecretKey();
+    const pk2 = getPublicKey(sk2);
+
+    // Boot #1 with sk1: create room and add Alice
+    const inst1 = await bootRelay({
+      databasePath: dbPath,
+      adminPubkeys: [admin.pk],
+      seedPubkeys: [admin.pk, alice.pk],
+      relaySecretKey: sk1,
+    });
+    const adminWs1 = await connectAndAuth(inst1, admin);
+    expect(
+      (
+        await adminWs1.publish(
+          admin.sign(
+            buildGroupCreateTemplate({
+              groupId: 'rotated-room',
+              name: 'Rotated Room',
+              about: 'Survives key rotation',
+            }),
+          ),
+        )
+      )[2],
+    ).toBe(true);
+    expect(
+      (
+        await adminWs1.publish(
+          admin.sign(buildGroupPutUserTemplate({ groupId: 'rotated-room', targetPubkey: alice.pk })),
+        )
+      )[2],
+    ).toBe(true);
+
+    const beforeMeta = await adminWs1.query('before-rotate', {
+      kinds: [39000, 39001, 39002, 39003],
+      '#d': ['rotated-room'],
+    });
+    expect(beforeMeta).toHaveLength(4);
+    expect(beforeMeta.every((e) => e.pubkey === pk1)).toBe(true);
+    const prevTsByKind = new Map(beforeMeta.map((e) => [e.kind, e.created_at]));
+
+    await adminWs1.close();
+    await inst1.close();
+    const idx1 = instances.indexOf(inst1);
+    if (idx1 >= 0) instances.splice(idx1, 1);
+
+    // Boot #2 with rotated sk2 against the SAME SQLite DB
+    const inst2 = await bootRelay({
+      databasePath: dbPath,
+      adminPubkeys: [admin.pk],
+      seedPubkeys: [admin.pk, alice.pk],
+      relaySecretKey: sk2,
+    });
+    const adminWs2 = await connectAndAuth(inst2, admin);
+
+    const afterMeta = await adminWs2.query('after-rotate', {
+      kinds: [39000, 39001, 39002, 39003],
+      '#d': ['rotated-room'],
+    });
+    // Exactly 4 events, all signed by new relay key pk2, zero stale pk1 events!
+    expect(afterMeta).toHaveLength(4);
+    expect(afterMeta.map((e) => e.kind).sort((a, b) => a - b)).toEqual([39000, 39001, 39002, 39003]);
+    for (const ev of afterMeta) {
+      expect(ev.pubkey).toBe(pk2);
+      expect(verifyEventSignature(ev)).toBe(true);
+      expect(ev.created_at).toBeGreaterThanOrEqual((prevTsByKind.get(ev.kind) ?? 0) + 1);
+    }
+    expect(parseGroupMetadataEvent(afterMeta.find((e) => e.kind === 39000)!)?.name).toBe(
+      'Rotated Room',
+    );
+    expect(parseGroupAdminsEvent(afterMeta.find((e) => e.kind === 39001)!)?.admins.map((a) => a.pubkey)).toEqual([
+      admin.pk,
+    ]);
+    expect(parseGroupMembersEvent(afterMeta.find((e) => e.kind === 39002)!)?.members).toEqual(
+      expect.arrayContaining([admin.pk, alice.pk]),
+    );
+    expect(parseGroupRolesEvent(afterMeta.find((e) => e.kind === 39003)!)?.roles.length).toBeGreaterThan(0);
+  });
+
+  it('rejects kind 9005 delete-event targeting NIP-29 moderation (9000–9009) or metadata (39000–39003) events', async () => {
+    const admin = createTestUser();
+    const alice = createTestUser();
+    const inst = await bootRelay({
+      adminPubkeys: [admin.pk],
+      seedPubkeys: [admin.pk, alice.pk],
+    });
+
+    const adminWs = await connectAndAuth(inst, admin);
+    expect(
+      (
+        await adminWs.publish(
+          admin.sign(buildGroupCreateTemplate({ groupId: 'audit-room', name: 'Audit Room' })),
+        )
+      )[2],
+    ).toBe(true);
+
+    const banEv = admin.sign(
+      buildGroupRemoveUserTemplate({ groupId: 'audit-room', targetPubkey: alice.pk, ban: true }),
+    );
+    expect((await adminWs.publish(banEv))[2]).toBe(true);
+
+    const inviteEv = admin.sign(
+      buildGroupCreateInviteTemplate({ groupId: 'audit-room', code: 'KEEP-ME' }),
+    );
+    expect((await adminWs.publish(inviteEv))[2]).toBe(true);
+
+    const metaEvs = await adminWs.query('audit-meta', {
+      kinds: [NOSTR_KINDS.GROUP_METADATA],
+      '#d': ['audit-room'],
+    });
+    expect(metaEvs).toHaveLength(1);
+
+    // Attempting 9005 on 9001 (ban), 9009 (invite), or 39000 (metadata) MUST be rejected
+    for (const protectedTargetId of [banEv.id, inviteEv.id, metaEvs[0].id]) {
+      const delRes = await adminWs.publish(
+        admin.sign(
+          buildGroupDeleteEventTemplate({
+            groupId: 'audit-room',
+            targetEventId: protectedTargetId,
+          }),
+        ),
+      );
+      expect(delRes[2]).toBe(false);
+      expect(delRes[3]).toBe(CANNOT_DELETE_MODERATION_EVENT_MESSAGE);
+    }
+
+    // All three events remain intact in the relay store
+    expect(
+      (await adminWs.query('verify-intact', { ids: [banEv.id, inviteEv.id, metaEvs[0].id] })).map(
+        (e) => e.id,
+      ),
+    ).toEqual(expect.arrayContaining([banEv.id, inviteEv.id, metaEvs[0].id]));
+  });
+
+  it('does not re-emit 39002 on duplicate 9021 join requests in an open group', async () => {
+    const admin = createTestUser();
+    const alice = createTestUser();
+    const inst = await bootRelay({
+      adminPubkeys: [admin.pk],
+      seedPubkeys: [admin.pk, alice.pk],
+    });
+
+    const adminWs = await connectAndAuth(inst, admin);
+    const aliceWs = await connectAndAuth(inst, alice);
+
+    expect(
+      (
+        await adminWs.publish(
+          admin.sign(buildGroupCreateTemplate({ groupId: 'open-lobby', name: 'Open Lobby' })),
+        )
+      )[2],
+    ).toBe(true);
+
+    await adminWs.query('watch-members', {
+      kinds: [NOSTR_KINDS.GROUP_MEMBERS],
+      '#d': ['open-lobby'],
+    });
+
+    // First join emits updated 39002
+    const join1 = alice.sign(
+      buildGroupJoinRequestTemplate({ groupId: 'open-lobby', reason: 'first join' }),
+    );
+    expect((await aliceWs.publish(join1))[2]).toBe(true);
+    const firstMembersFrame = await adminWs.nextMessage(
+      (m) => m[0] === 'EVENT' && m[1] === 'watch-members',
+    );
+    expect(parseGroupMembersEvent(firstMembersFrame[2] as NostrEvent)?.members).toContain(alice.pk);
+
+    // Second distinct 9021 join from already-member Alice succeeds without re-emitting 39002
+    const join2 = alice.sign(
+      buildGroupJoinRequestTemplate({ groupId: 'open-lobby', reason: 'duplicate join' }),
+    );
+    expect((await aliceWs.publish(join2))[2]).toBe(true);
+    await adminWs.expectNoMessage((m) => m[0] === 'EVENT' && m[1] === 'watch-members');
   });
 });

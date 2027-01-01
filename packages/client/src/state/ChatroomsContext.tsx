@@ -430,14 +430,14 @@ export function ChatroomsProvider({ children }: { children: ReactNode }): ReactE
     for (const event of batch) {
       const evPubkey = normalizePubkey(event.pubkey) ?? event.pubkey;
 
-      // Verify relay signing pubkey for 39000–39003 addressable metadata events
+      // Verify relay signing pubkey for 39000–39003 addressable metadata events (fail closed)
       if (
         event.kind === NOSTR_KINDS.GROUP_METADATA ||
         event.kind === NOSTR_KINDS.GROUP_ADMINS ||
         event.kind === NOSTR_KINDS.GROUP_MEMBERS ||
         event.kind === NOSTR_KINDS.GROUP_ROLES
       ) {
-        if (relayPk && evPubkey !== relayPk) {
+        if (!relayPk || evPubkey !== relayPk) {
           continue;
         }
         if (event.kind === NOSTR_KINDS.GROUP_METADATA) {
@@ -903,7 +903,7 @@ export function ChatroomsProvider({ children }: { children: ReactNode }): ReactE
     activeMetaSyncUnsubsRef.current.clear();
     requestedMissingMetaRef.current.clear();
 
-    if (!isWhitelistedConnected) {
+    if (!isWhitelistedConnected || !expectedRelayPubkey) {
       cancelScheduledFlush();
       pendingEventsRef.current = [];
       setMetadataByGroup(new Map());
@@ -958,6 +958,7 @@ export function ChatroomsProvider({ children }: { children: ReactNode }): ReactE
     };
   }, [
     isWhitelistedConnected,
+    expectedRelayPubkey,
     normalizedPubkey,
     subscribe,
     ingestEvent,
@@ -1105,6 +1106,7 @@ export function ChatroomsProvider({ children }: { children: ReactNode }): ReactE
   ]);
 
   // Merge relay-authoritative 39000 with optimistic local overlays, excluding 9008 deleted rooms
+  // and hidden rooms from which the current non-admin user has been removed or has left.
   const activeMetadataByGroup = useMemo(() => {
     const merged = new Map<string, ParsedGroupMetadata>();
     for (const [gid, meta] of optimisticMetaByGroup.entries()) {
@@ -1120,8 +1122,24 @@ export function ChatroomsProvider({ children }: { children: ReactNode }): ReactE
         merged.set(gid, meta);
       }
     }
+    if (normalizedPubkey && !isAdmin) {
+      for (const [gid, meta] of merged.entries()) {
+        if (!meta.isHidden) continue;
+        const memberEntry = membersEventByGroup.get(gid);
+        if (memberEntry && !memberEntry.members.includes(normalizedPubkey)) {
+          merged.delete(gid);
+        }
+      }
+    }
     return merged;
-  }, [metadataByGroup, optimisticMetaByGroup, deletedGroupAt]);
+  }, [
+    metadataByGroup,
+    optimisticMetaByGroup,
+    deletedGroupAt,
+    membersEventByGroup,
+    normalizedPubkey,
+    isAdmin,
+  ]);
 
   const membersByGroup = useMemo<ReadonlyMap<string, string[]>>(() => {
     const map = new Map<string, string[]>();
@@ -1154,6 +1172,17 @@ export function ChatroomsProvider({ children }: { children: ReactNode }): ReactE
       if (modDeletedByGroup.get(msg.groupId)?.has(msg.id)) continue;
       const delTs = deletedGroupAt.get(msg.groupId);
       if (delTs !== undefined && msg.createdAt <= delTs) continue;
+      if (normalizedPubkey && !isAdmin) {
+        const meta = activeMetadataByGroup.get(msg.groupId);
+        const memberEntry = membersEventByGroup.get(msg.groupId);
+        if (
+          (meta?.isPrivate || meta?.isHidden) &&
+          memberEntry &&
+          !memberEntry.members.includes(normalizedPubkey)
+        ) {
+          continue;
+        }
+      }
 
       const list = map.get(msg.groupId) ?? [];
       list.push(msg);
@@ -1163,7 +1192,16 @@ export function ChatroomsProvider({ children }: { children: ReactNode }): ReactE
       list.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
     }
     return map;
-  }, [messagesMap, authorDeletions, modDeletedByGroup, deletedGroupAt]);
+  }, [
+    messagesMap,
+    authorDeletions,
+    modDeletedByGroup,
+    deletedGroupAt,
+    activeMetadataByGroup,
+    membersEventByGroup,
+    normalizedPubkey,
+    isAdmin,
+  ]);
 
   const reactionsByMessageId = useMemo<ReadonlyMap<string, ParsedGroupReaction[]>>(() => {
     const map = new Map<string, ParsedGroupReaction[]>();
