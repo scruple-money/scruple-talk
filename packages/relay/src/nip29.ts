@@ -610,6 +610,25 @@ export class Nip29Manager {
     ) as unknown as NostrEvent;
   }
 
+  /**
+   * Sign a live ephemeral relay presence snapshot (`kind: 29029`) listing
+   * currently connected, NIP-42 authenticated, whitelisted member pubkeys.
+   */
+  signPresenceEvent(onlinePubkeys: readonly string[]): NostrEvent {
+    return finalizeEvent(
+      {
+        kind: NOSTR_KINDS.RELAY_PRESENCE,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['-'],
+          ...onlinePubkeys.map((pk) => ['p', pk]),
+        ],
+        content: '',
+      },
+      this.secretKey,
+    ) as unknown as NostrEvent;
+  }
+
   private emitAndStoreGroupMetadata(group: Nip29GroupRecord): NostrEvent {
     const tags: string[][] = [['name', group.name]];
     if (group.about.length > 0) {

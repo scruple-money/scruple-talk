@@ -2,7 +2,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_FORUM_CATEGORIES, pubkeyToNpub } from '@scruple-talk/shared';
+import { DEFAULT_FORUM_CATEGORIES, NOSTR_KINDS, pubkeyToNpub, type NostrEvent } from '@scruple-talk/shared';
 
 const authState = {
   signer: null as unknown,
@@ -79,6 +79,8 @@ vi.mock('../src/state/RelayContext', () => ({
   useRelay: () => relayState,
 }));
 
+const RELAY_PK = '9'.repeat(64);
+
 vi.mock('../src/state/ConfigContext', () => ({
   useConfig: () => ({
     config: {
@@ -90,6 +92,25 @@ vi.mock('../src/state/ConfigContext', () => ({
       profileRelays: [],
       blossomUrl: '',
       blossomUploadMaxBytes: 0,
+      adminPubkeys: [ALICE_PK],
+      relayPubkey: RELAY_PK,
+    },
+    loading: false,
+    error: null,
+    refreshConfig: vi.fn(),
+  }),
+  useOptionalConfig: () => ({
+    config: {
+      relayUrl: 'ws://localhost:3001',
+      requiredGrains: 5000,
+      symbol: '℈',
+      categories: DEFAULT_FORUM_CATEGORIES,
+      devSimulateEnabled: false,
+      profileRelays: [],
+      blossomUrl: '',
+      blossomUploadMaxBytes: 0,
+      adminPubkeys: [ALICE_PK],
+      relayPubkey: RELAY_PK,
     },
     loading: false,
     error: null,
@@ -172,6 +193,7 @@ describe('Logged-in-only navigation, notifications indicator, and profile DM but
     expect(html).not.toContain('data-testid="nav-messages-link"');
     expect(html).not.toContain('href="/messages"');
     expect(html).not.toContain('data-testid="notifications-bell"');
+    expect(html).not.toContain('data-testid="online-users-btn"');
     expect(html).not.toContain('data-testid="notif-unread-dot"');
     expect(html).toContain('SIGN IN');
   });
@@ -461,6 +483,103 @@ describe('Logged-in-only navigation, notifications indicator, and profile DM but
         root.unmount();
       });
       container.remove();
+    }
+  });
+
+  it('shows green online count indicator in Header, updates from relay-signed presence, ignores forged presence, and opens avatar dropdown', () => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
+      true;
+
+    authState.pubkey = ALICE_PK;
+    authState.npub = pubkeyToNpub(ALICE_PK);
+    authState.mode = 'nip07';
+    relayState.isWhitelistedConnected = true;
+
+    let presenceHandler: ((ev: NostrEvent) => void) | null = null;
+    relayState.subscribe.mockImplementation(
+      (subId: string, _filters: unknown, handlers: { onEvent?: (ev: NostrEvent) => void }) => {
+        if (subId === 'relay-online-presence' && handlers?.onEvent) {
+          presenceHandler = handlers.onEvent;
+        }
+        return () => {};
+      },
+    );
+
+    const onNavigate = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      act(() => {
+        root.render(
+          React.createElement(Header, {
+            currentPath: '/',
+            onNavigate,
+            onOpenAuth: () => {},
+          }),
+        );
+      });
+
+      const onlineBtn = container.querySelector(
+        '[data-testid="online-users-btn"]',
+      ) as HTMLButtonElement;
+      expect(onlineBtn).not.toBeNull();
+      expect(container.querySelector('[data-testid="online-users-count"]')?.textContent).toBe('1');
+
+      // Forged presence event signed by wrong pubkey MUST be ignored
+      act(() => {
+        presenceHandler?.({
+          id: '1'.repeat(64),
+          pubkey: BOB_PK,
+          created_at: Math.floor(Date.now() / 1000),
+          kind: NOSTR_KINDS.RELAY_PRESENCE,
+          tags: [['p', ALICE_PK], ['p', BOB_PK], ['p', 'c'.repeat(64)]],
+          content: '',
+          sig: '0'.repeat(128),
+        });
+      });
+      expect(container.querySelector('[data-testid="online-users-count"]')?.textContent).toBe('1');
+
+      // Authentic relay-signed presence event updates count to 2
+      act(() => {
+        presenceHandler?.({
+          id: '2'.repeat(64),
+          pubkey: RELAY_PK,
+          created_at: Math.floor(Date.now() / 1000),
+          kind: NOSTR_KINDS.RELAY_PRESENCE,
+          tags: [['-'], ['p', ALICE_PK], ['p', BOB_PK]],
+          content: '',
+          sig: '0'.repeat(128),
+        });
+      });
+      expect(container.querySelector('[data-testid="online-users-count"]')?.textContent).toBe('2');
+
+      // Click indicator -> dropdown opens listing both online members with avatars
+      act(() => {
+        onlineBtn.click();
+      });
+      const dropdown = container.querySelector('[data-testid="online-users-dropdown"]')!;
+      expect(dropdown).not.toBeNull();
+      expect(dropdown.querySelector(`[data-testid="online-user-${ALICE_PK}"]`)).not.toBeNull();
+      const bobRow = dropdown.querySelector(
+        `[data-testid="online-user-${BOB_PK}"]`,
+      ) as HTMLButtonElement;
+      expect(bobRow).not.toBeNull();
+
+      // Clicking Bob navigates to his profile and closes dropdown
+      act(() => {
+        bobRow.click();
+      });
+      expect(onNavigate).toHaveBeenCalledWith(`/u/${pubkeyToNpub(BOB_PK)}`);
+      expect(container.querySelector('[data-testid="online-users-dropdown"]')).toBeNull();
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+      relayState.subscribe.mockReset();
+      relayState.subscribe.mockImplementation(() => () => {});
     }
   });
 });

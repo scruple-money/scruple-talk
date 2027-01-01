@@ -34,6 +34,7 @@ import {
   CANNOT_DELETE_MODERATION_EVENT_MESSAGE,
   CANNOT_REMOVE_ADMIN_MESSAGE,
   FORGED_GROUP_METADATA_MESSAGE,
+  FORGED_PRESENCE_EVENT_MESSAGE,
   GROUP_ALREADY_EXISTS_MESSAGE,
   GROUP_NOT_FOUND_MESSAGE,
   MEMBERSHIP_REQUIRED_MESSAGE,
@@ -1709,5 +1710,73 @@ describe('@scruple-talk/relay — NIP-29 Relay-Managed Chatrooms Engine', () => 
     );
     expect((await aliceWs.publish(join2))[2]).toBe(true);
     await adminWs.expectNoMessage((m) => m[0] === 'EVENT' && m[1] === 'watch-members');
+  });
+
+  it('tracks live online authenticated whitelisted members via relay-signed kind 29029 presence and blocks client forgery', async () => {
+    const admin = createTestUser();
+    const alice = createTestUser();
+    const unpaid = createTestUser();
+    const inst = await bootRelay({
+      adminPubkeys: [admin.pk],
+      seedPubkeys: [admin.pk, alice.pk],
+    });
+
+    const adminWs = await connectAndAuth(inst, admin);
+
+    // 1. Initial REQ for kind 29029 returns relay-signed snapshot containing [admin.pk]
+    const initialPresence = await adminWs.query('presence-sub', {
+      kinds: [NOSTR_KINDS.RELAY_PRESENCE],
+    });
+    expect(initialPresence).toHaveLength(1);
+    expect(initialPresence[0].pubkey).toBe(inst.relayModule.relayPubkey);
+    expect(verifyEventSignature(initialPresence[0])).toBe(true);
+    expect(
+      initialPresence[0].tags.filter((t) => t[0] === 'p').map((t) => t[1]),
+    ).toEqual([admin.pk]);
+
+    // 2. Unpaid (non-whitelisted) user authenticating does NOT appear in online list
+    const unpaidWs = await connectAndAuth(inst, unpaid);
+    await adminWs.expectNoMessage((m) => m[0] === 'EVENT' && m[1] === 'presence-sub');
+
+    // 3. Whitelisted Alice connects & authenticates -> live presence broadcasts [admin.pk, alice.pk]
+    const aliceWs = await connectAndAuth(inst, alice);
+    const joinFrame = await adminWs.nextMessage(
+      (m) => m[0] === 'EVENT' && m[1] === 'presence-sub',
+    );
+    const joinEv = joinFrame[2] as NostrEvent;
+    expect(joinEv.pubkey).toBe(inst.relayModule.relayPubkey);
+    expect(joinEv.tags.filter((t) => t[0] === 'p').map((t) => t[1]).sort()).toEqual(
+      [admin.pk, alice.pk].sort(),
+    );
+
+    // 4. Opening a second tab for Alice deduplicates -> NO redundant presence broadcast
+    const aliceTab2 = await connectAndAuth(inst, alice);
+    await adminWs.expectNoMessage((m) => m[0] === 'EVENT' && m[1] === 'presence-sub');
+
+    // Closing 1 of Alice's 2 tabs keeps Alice online -> NO presence broadcast
+    await aliceTab2.close();
+    await adminWs.expectNoMessage((m) => m[0] === 'EVENT' && m[1] === 'presence-sub');
+
+    // Closing Alice's last tab removes Alice -> live presence broadcasts [admin.pk]
+    await aliceWs.close();
+    const leaveFrame = await adminWs.nextMessage(
+      (m) => m[0] === 'EVENT' && m[1] === 'presence-sub',
+    );
+    expect(
+      (leaveFrame[2] as NostrEvent).tags.filter((t) => t[0] === 'p').map((t) => t[1]),
+    ).toEqual([admin.pk]);
+
+    // 5. Client attempting to publish/forge kind 29029 is strictly rejected
+    const forgedPresence = admin.sign({
+      kind: NOSTR_KINDS.RELAY_PRESENCE,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [['-'], ['p', admin.pk]],
+      content: '',
+    });
+    const forgedRes = await adminWs.publish(forgedPresence);
+    expect(forgedRes[2]).toBe(false);
+    expect(forgedRes[3]).toBe(FORGED_PRESENCE_EVENT_MESSAGE);
+
+    await unpaidWs.close();
   });
 });

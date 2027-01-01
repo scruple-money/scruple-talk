@@ -31,6 +31,8 @@ export const EVENT_AUTH_REQUIRED_MESSAGE =
   'auth-required: authenticate via NIP-42 to publish';
 export const WHITELIST_REQUIRED_MESSAGE =
   'restricted: pay 5,000 grains of Scruple to join the whitelist';
+export const FORGED_PRESENCE_EVENT_MESSAGE =
+  'restricted: relay-managed presence events cannot be published by clients';
 
 export interface RelayConnectionState {
   id: string;
@@ -150,6 +152,7 @@ export class NostrRelay {
   private readonly connections = new Map<string, RelayConnectionState>();
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
+  private lastBroadcastOnlineKey = '';
 
   constructor(options: NostrRelayOptions) {
     this.relayPublicUrl = options.relayPublicUrl;
@@ -205,6 +208,37 @@ export class NostrRelay {
 
   get connectionCount(): number {
     return this.connections.size;
+  }
+
+  /**
+   * Return deduplicated 64-hex pubkeys of all currently connected, NIP-42
+   * authenticated, and whitelisted members (sorted deterministically).
+   */
+  getOnlinePubkeys(): string[] {
+    const online = new Set<string>();
+    for (const conn of this.connections.values()) {
+      if (conn.ws.readyState !== WebSocket.OPEN) continue;
+      for (const pk of conn.authedPubkeys) {
+        if (this.whitelistStore.isWhitelisted(pk)) {
+          online.add(pk);
+        }
+      }
+    }
+    return Array.from(online).sort();
+  }
+
+  private buildPresenceEvent(onlinePubkeys = this.getOnlinePubkeys()): NostrEvent {
+    return this.nip29.signPresenceEvent(onlinePubkeys);
+  }
+
+  private maybeBroadcastPresence(): void {
+    if (this.closed) return;
+    const onlinePubkeys = this.getOnlinePubkeys();
+    const key = onlinePubkeys.join(',');
+    if (key === this.lastBroadcastOnlineKey) return;
+    this.lastBroadcastOnlineKey = key;
+    const presenceEvent = this.buildPresenceEvent(onlinePubkeys);
+    this.broadcastEvent(presenceEvent);
   }
 
   /**
@@ -267,11 +301,13 @@ export class NostrRelay {
     ws.on('close', () => {
       conn.subscriptions.clear();
       this.connections.delete(conn.id);
+      this.maybeBroadcastPresence();
     });
 
     ws.on('error', () => {
       conn.subscriptions.clear();
       this.connections.delete(conn.id);
+      this.maybeBroadcastPresence();
     });
 
     // Immediately issue NIP-42 challenge upon WebSocket connection
@@ -335,6 +371,7 @@ export class NostrRelay {
     // distinguish unauthenticated vs authenticated-not-whitelisted and gain
     // immediate access once payment lands in mempool without re-authenticating.
     this.sendJson(conn, ['OK', result.eventId, true, '']);
+    this.maybeBroadcastPresence();
   }
 
   private handleReq(conn: RelayConnectionState, args: unknown[]): void {
@@ -395,6 +432,9 @@ export class NostrRelay {
       validatedFilters.push(check.filter);
     }
 
+    // Broadcast updated presence if this connection just became whitelisted post-auth
+    this.maybeBroadcastPresence();
+
     // 5. Query stored events (enforcing gift-wrap & NIP-29 visibility isolation BEFORE limit), stream EVENT frames, then EOSE
     const scopedFilters = scopeGiftWrapFiltersForConnection(validatedFilters, conn.authedPubkeys);
     const storedRows = this.eventStore.queryRawEventsFiltered(
@@ -419,6 +459,15 @@ export class NostrRelay {
     for (const row of storedRows) {
       this.sendRaw(conn, `["EVENT",${encodedSubId},${row.raw_json}]`);
     }
+
+    // Synthesize live ephemeral presence snapshot ONLY when explicitly requested by kind
+    if (validatedFilters.some((f) => f.kinds?.includes(NOSTR_KINDS.RELAY_PRESENCE))) {
+      const presenceEv = this.buildPresenceEvent();
+      if (matchesAnyFilter(presenceEv, validatedFilters)) {
+        this.sendJson(conn, ['EVENT', subId, presenceEv]);
+      }
+    }
+
     this.sendJson(conn, ['EOSE', subId]);
 
     // 6. Register active subscription for live fanout
@@ -490,9 +539,13 @@ export class NostrRelay {
       return;
     }
 
-    // 3b. Block client-forged NIP-29 relay-managed metadata events (39000–39003)
+    // 3b. Block client-forged NIP-29 relay-managed metadata (39000–39003) and presence (29029)
     if (isNip29MetadataKind(rawEvent.kind)) {
       this.sendJson(conn, ['OK', rawEvent.id, false, FORGED_GROUP_METADATA_MESSAGE]);
+      return;
+    }
+    if (rawEvent.kind === NOSTR_KINDS.RELAY_PRESENCE) {
+      this.sendJson(conn, ['OK', rawEvent.id, false, FORGED_PRESENCE_EVENT_MESSAGE]);
       return;
     }
 
@@ -589,6 +642,12 @@ export class NostrRelay {
       }
 
       for (const [subId, filters] of conn.subscriptions.entries()) {
+        if (
+          event.kind === NOSTR_KINDS.RELAY_PRESENCE &&
+          !filters.some((f) => f.kinds?.includes(NOSTR_KINDS.RELAY_PRESENCE))
+        ) {
+          continue;
+        }
         if (matchesAnyFilter(event, filters)) {
           this.sendJson(conn, ['EVENT', subId, event]);
         }
@@ -597,16 +656,19 @@ export class NostrRelay {
   }
 
   private runKeepalivePing(): void {
+    let pruned = false;
     for (const conn of this.connections.values()) {
       if (conn.ws.readyState !== WebSocket.OPEN) {
         conn.subscriptions.clear();
         this.connections.delete(conn.id);
+        pruned = true;
         continue;
       }
       if (!conn.isAlive) {
         conn.subscriptions.clear();
         this.connections.delete(conn.id);
         conn.ws.terminate();
+        pruned = true;
         continue;
       }
       conn.isAlive = false;
@@ -616,7 +678,11 @@ export class NostrRelay {
         conn.subscriptions.clear();
         this.connections.delete(conn.id);
         conn.ws.terminate();
+        pruned = true;
       }
+    }
+    if (pruned) {
+      this.maybeBroadcastPresence();
     }
   }
 

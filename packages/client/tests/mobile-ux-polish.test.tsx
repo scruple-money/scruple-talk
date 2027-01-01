@@ -78,22 +78,25 @@ vi.mock('../src/state/RelayContext', () => ({
   useRelay: () => relayState,
 }));
 
+const mockConfigValue = {
+  config: {
+    relayUrl: 'ws://localhost:3001',
+    requiredGrains: 5000,
+    symbol: '℈',
+    categories: DEFAULT_FORUM_CATEGORIES,
+    devSimulateEnabled: false,
+    profileRelays: [],
+    blossomUrl: '',
+    blossomUploadMaxBytes: 0,
+  },
+  loading: false,
+  error: null,
+  refreshConfig: vi.fn(),
+};
+
 vi.mock('../src/state/ConfigContext', () => ({
-  useConfig: () => ({
-    config: {
-      relayUrl: 'ws://localhost:3001',
-      requiredGrains: 5000,
-      symbol: '℈',
-      categories: DEFAULT_FORUM_CATEGORIES,
-      devSimulateEnabled: false,
-      profileRelays: [],
-      blossomUrl: '',
-      blossomUploadMaxBytes: 0,
-    },
-    loading: false,
-    error: null,
-    refreshConfig: vi.fn(),
-  }),
+  useConfig: () => mockConfigValue,
+  useOptionalConfig: () => mockConfigValue,
 }));
 
 vi.mock('../src/state/MessagesContext', () => ({

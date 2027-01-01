@@ -13,6 +13,7 @@ import { useProfile } from '../state/useProfile';
 import { Avatar } from './Avatar';
 import { ScrupleMedallion } from './BrandMark';
 import { NotificationsMenu } from './NotificationsMenu';
+import { OnlineUsersMenu } from './OnlineUsersMenu';
 import { ThemeIcon, ThemeToggle } from './ThemeToggle';
 
 interface HeaderProps {
@@ -298,6 +299,7 @@ export const Header: React.FC<HeaderProps> = ({
         </nav>
 
         <div className="header-actions">
+          {isLoggedIn && isWhitelistedConnected && <OnlineUsersMenu onNavigate={onNavigate} />}
           {isLoggedIn && <NotificationsMenu onNavigate={onNavigate} />}
           {!pubkey || !npub ? (
             <button
