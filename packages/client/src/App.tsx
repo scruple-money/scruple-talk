@@ -21,7 +21,7 @@ import { ProfilePage } from './pages/ProfilePage';
 import { TopicPage } from './pages/TopicPage';
 import { TradePage } from './pages/TradePage';
 import { AuthProvider } from './state/AuthContext';
-import { ChatroomsProvider } from './state/ChatroomsContext';
+import { ChatroomsProvider, useChatrooms } from './state/ChatroomsContext';
 import { ConfigProvider } from './state/ConfigContext';
 import { ForumProvider } from './state/ForumContext';
 import { MessagesProvider } from './state/MessagesContext';
@@ -40,6 +40,7 @@ const AppShell: React.FC = () => {
   const [newTopicCategory, setNewTopicCategory] = useState<string | null>(null);
   const [createRoomModalOpen, setCreateRoomModalOpen] = useState(false);
   const [modRoomGroupId, setModRoomGroupId] = useState<string | null>(null);
+  const { setSidebarGroupId, setSidebarCollapsed } = useChatrooms();
 
   const navigate = useCallback((nextPath: string, options?: NavigateOptions) => {
     const normalized = nextPath.startsWith('/') ? nextPath : `/${nextPath}`;
@@ -227,7 +228,13 @@ const AppShell: React.FC = () => {
       <CreateChatroomModal
         open={createRoomModalOpen}
         onClose={() => setCreateRoomModalOpen(false)}
-        onCreated={(gid) => navigate(`/chat/${encodeURIComponent(gid)}`)}
+        onCreated={(gid) => {
+          setSidebarGroupId(gid);
+          setSidebarCollapsed(false);
+          if (route.view === 'chat') {
+            navigate(`/chat/${encodeURIComponent(gid)}`);
+          }
+        }}
       />
 
       <ChatroomAdminModal

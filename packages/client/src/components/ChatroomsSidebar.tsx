@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { matchRoute } from '../lib/routes';
+import { ChatroomPage } from '../pages/ChatroomPage';
 import { useAuth } from '../state/AuthContext';
 import { useChatrooms, type ChatroomSummary } from '../state/ChatroomsContext';
 import { useRelay } from '../state/RelayContext';
@@ -14,8 +15,8 @@ export interface ChatroomsSidebarProps {
 
 const LockIcon: React.FC = () => (
   <svg
-    width="13"
-    height="13"
+    width="12"
+    height="12"
     viewBox="0 0 16 16"
     fill="none"
     stroke="currentColor"
@@ -29,8 +30,8 @@ const LockIcon: React.FC = () => (
 
 const KeyIcon: React.FC = () => (
   <svg
-    width="13"
-    height="13"
+    width="12"
+    height="12"
     viewBox="0 0 16 16"
     fill="none"
     stroke="currentColor"
@@ -44,8 +45,8 @@ const KeyIcon: React.FC = () => (
 
 const GearIcon: React.FC = () => (
   <svg
-    width="13"
-    height="13"
+    width="12"
+    height="12"
     viewBox="0 0 16 16"
     fill="none"
     stroke="currentColor"
@@ -90,7 +91,7 @@ const RoomsGridIcon: React.FC = () => (
 
 function renderRoomPrefix(room: ChatroomSummary): React.ReactNode {
   if (room.isPrivate) return <LockIcon />;
-  if (room.isClosed || room.isRestricted) return <KeyIcon />;
+  if (room.isClosed) return <KeyIcon />;
   return <span className="chatrooms-hash-glyph" aria-hidden="true">#</span>;
 }
 
@@ -113,17 +114,79 @@ export const ChatroomsSidebar: React.FC<ChatroomsSidebarProps> = ({
   const {
     isAdmin,
     rooms,
+    roomsById,
     totalUnreadChatrooms,
     directoryLoading,
     sidebarCollapsed,
+    setSidebarCollapsed,
     toggleSidebar,
+    sidebarGroupId,
+    setSidebarGroupId,
+    sidebarSplitMode,
+    toggleSidebarSplitMode,
   } = useChatrooms();
 
   const [filterText, setFilterText] = useState('');
+  const [customWidthPx, setCustomWidthPx] = useState<number | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
 
   const route = matchRoute(currentPath);
-  const activeRouteGroupId = route.view === 'chat' ? route.groupId ?? null : null;
+  const isChatRoute = route.view === 'chat';
+  const activeRouteGroupId = route.view === 'chat' ? (route.groupId ?? null) : null;
   const isLobbyActive = route.view === 'chat' && !route.groupId;
+
+  // Embedded live IRC mode activates on desktop whenever the sidebar is expanded
+  // and the user is NOT already on /chat or /chat/:groupId (avoids duplicate panes).
+  const isEmbeddedChatMode = !sidebarCollapsed && !isChatRoute;
+
+  const selectedSidebarGroupId = useMemo(() => {
+    if (sidebarGroupId && roomsById.has(sidebarGroupId)) return sidebarGroupId;
+    return rooms[0]?.groupId ?? null;
+  }, [sidebarGroupId, roomsById, rooms]);
+
+  // Keep sidebarGroupId synced when visiting /chat/:groupId directly
+  useEffect(() => {
+    if (activeRouteGroupId && roomsById.has(activeRouteGroupId)) {
+      setSidebarGroupId(activeRouteGroupId);
+    }
+  }, [activeRouteGroupId, roomsById, setSidebarGroupId]);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+    };
+  }, []);
+
+  const handleToggleSplit = useCallback(() => {
+    setCustomWidthPx(null);
+    toggleSidebarSplitMode();
+  }, [toggleSidebarSplitMode]);
+
+  const handleResizePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const minW = 320;
+      const maxW = Math.max(minW, Math.round(window.innerWidth * 0.65));
+      const next = Math.min(maxW, Math.max(minW, Math.round(ev.clientX)));
+      setCustomWidthPx(next);
+    };
+
+    const onUp = () => {
+      setIsDragging(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      dragCleanupRef.current = null;
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    dragCleanupRef.current = onUp;
+  }, []);
 
   const filteredRooms = useMemo(() => {
     const q = filterText.trim().toLowerCase();
@@ -152,9 +215,37 @@ export const ChatroomsSidebar: React.FC<ChatroomsSidebarProps> = ({
         ? 'RESTRICTED'
         : 'OFFLINE';
 
+  const handleSelectRoom = (groupId: string) => {
+    setSidebarGroupId(groupId);
+    if (isChatRoute) {
+      onNavigate(`/chat/${encodeURIComponent(groupId)}`);
+    } else if (sidebarCollapsed) {
+      setSidebarCollapsed(false);
+    }
+  };
+
+  const sidebarClasses = [
+    'chatrooms-sidebar',
+    sidebarCollapsed ? 'is-collapsed' : 'is-expanded',
+    isEmbeddedChatMode
+      ? sidebarSplitMode === 'split'
+        ? 'is-embedded-chat is-split-50'
+        : 'is-embedded-chat is-compact-dock'
+      : 'is-directory-only',
+    isDragging ? 'is-resizing' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const inlineStyle: React.CSSProperties | undefined =
+    isEmbeddedChatMode && customWidthPx !== null
+      ? { width: `${customWidthPx}px`, flexBasis: `${customWidthPx}px` }
+      : undefined;
+
   return (
     <aside
-      className={`chatrooms-sidebar ${sidebarCollapsed ? 'is-collapsed' : 'is-expanded'}`}
+      className={sidebarClasses}
+      style={inlineStyle}
       data-testid="chatrooms-sidebar"
       aria-label="Chatrooms sidebar"
     >
@@ -184,7 +275,8 @@ export const ChatroomsSidebar: React.FC<ChatroomsSidebarProps> = ({
           <div className="chatrooms-rail-list" role="list" aria-label="Chatrooms">
             {isWhitelistedConnected &&
               rooms.map((room) => {
-                const isActive = activeRouteGroupId === room.groupId;
+                const isActive =
+                  (isChatRoute ? activeRouteGroupId : selectedSidebarGroupId) === room.groupId;
                 return (
                   <button
                     key={room.groupId}
@@ -195,7 +287,7 @@ export const ChatroomsSidebar: React.FC<ChatroomsSidebarProps> = ({
                     title={`${room.name}${room.unreadCount > 0 ? ` (${room.unreadCount} unread)` : ''}`}
                     aria-label={room.name}
                     aria-current={isActive ? 'page' : undefined}
-                    onClick={() => onNavigate(`/chat/${encodeURIComponent(room.groupId)}`)}
+                    onClick={() => handleSelectRoom(room.groupId)}
                   >
                     <span className="chatrooms-rail-glyph">{getRoomMonogram(room)}</span>
                     {room.unreadCount > 0 && (
@@ -235,7 +327,210 @@ export const ChatroomsSidebar: React.FC<ChatroomsSidebarProps> = ({
             </a>
           </div>
         </div>
+      ) : isEmbeddedChatMode ? (
+        /* Embedded Live IRC Split-Screen Chat Sidebar (Browse Forums + Chat Simultaneously!) */
+        <div className="chatrooms-embedded-wrap" data-testid="chatrooms-embedded-chat">
+          <div className="chatrooms-sidebar-head chatrooms-sidebar-head--compact">
+            <div className="chatrooms-sidebar-title-group">
+              <span className="mono-label chatrooms-sidebar-label">CHATROOMS</span>
+              <span className="badge badge-neutral chatrooms-count-badge" data-testid="sidebar-room-count">
+                {rooms.length}
+              </span>
+              {isAdmin && (
+                <span className="badge badge-rust" data-testid="sidebar-admin-badge">
+                  ADMIN
+                </span>
+              )}
+              <span className={`status-dot ${statusDotClass}`} title={statusLabel} />
+            </div>
+
+            <div className="chatrooms-head-controls">
+              {isWhitelistedConnected && isAdmin && (
+                <button
+                  type="button"
+                  className="chatrooms-ctrl-btn"
+                  data-testid="sidebar-create-chatroom-btn"
+                  title="New Chatroom"
+                  aria-label="New Chatroom"
+                  onClick={onOpenCreateRoom}
+                >
+                  + NEW
+                </button>
+              )}
+
+              <button
+                type="button"
+                className={`chatrooms-ctrl-btn ${sidebarSplitMode === 'split' && customWidthPx === null ? 'active' : ''}`}
+                data-testid="chatrooms-sidebar-split-toggle"
+                title={
+                  sidebarSplitMode === 'split'
+                    ? 'Switch to compact docked width'
+                    : 'Expand to 50/50 split screen'
+                }
+                aria-label={
+                  sidebarSplitMode === 'split'
+                    ? 'Switch to compact docked width'
+                    : 'Expand to 50/50 split screen'
+                }
+                onClick={handleToggleSplit}
+              >
+                {sidebarSplitMode === 'split' ? '50/50' : 'DOCK'}
+              </button>
+
+              <button
+                type="button"
+                className="chatrooms-toggle-btn"
+                data-testid="chatrooms-sidebar-toggle"
+                aria-expanded="true"
+                aria-label="Collapse chatrooms sidebar"
+                title="Collapse chatrooms sidebar"
+                onClick={toggleSidebar}
+              >
+                <ChevronIcon collapsed={false} />
+              </button>
+            </div>
+          </div>
+
+          {!pubkey ? (
+            <div className="chatrooms-sidebar-state" data-testid="sidebar-logged-out">
+              <div className="mono-micro muted" style={{ marginBottom: '0.4rem' }}>
+                NIP-29 RELAY GROUPS
+              </div>
+              <p className="chatrooms-state-copy">
+                Sign in with your Nostr key to enter live member chatrooms.
+              </p>
+              <button type="button" className="btn btn-xs btn-ghost" onClick={onOpenAuth}>
+                SIGN IN
+              </button>
+            </div>
+          ) : isRestricted ? (
+            <div className="chatrooms-sidebar-state" data-testid="sidebar-restricted">
+              <div className="mono-micro" style={{ color: 'var(--rust)', marginBottom: '0.4rem' }}>
+                ADMISSION REQUIRED
+              </div>
+              <p className="chatrooms-state-copy">
+                Whitelist your npub to access exclusive relay chatrooms.
+              </p>
+              <button type="button" className="btn btn-xs" onClick={() => onNavigate('/access')}>
+                ADMISSION →
+              </button>
+            </div>
+          ) : !isWhitelistedConnected ? (
+            <div className="chatrooms-sidebar-state">
+              <div className="chatrooms-sync-row">
+                <span className={`status-dot ${statusDotClass}`} />
+                <span className="mono-micro muted">{statusLabel}</span>
+              </div>
+            </div>
+          ) : rooms.length === 0 ? (
+            <div className="chatrooms-sidebar-state" data-testid="sidebar-empty">
+              {directoryLoading ? (
+                <div className="chatrooms-sync-row">
+                  <span className="status-dot status-dot-gold status-dot-pulse" />
+                  <span className="mono-micro muted">LOADING ROOMS…</span>
+                </div>
+              ) : (
+                <>
+                  <p className="chatrooms-state-copy">
+                    {isAdmin
+                      ? 'No chatrooms exist yet. Create the first room for members.'
+                      : 'No chatrooms are open yet.'}
+                  </p>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      data-testid="sidebar-create-first-room-btn"
+                      onClick={onOpenCreateRoom}
+                    >
+                      + CREATE FIRST CHATROOM
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Horizontal IRC Channel Tab Strip */}
+              <div className="chatrooms-channel-tabs" role="tablist" aria-label="Chatroom channels">
+                {rooms.map((room) => {
+                  const isActive = selectedSidebarGroupId === room.groupId;
+                  return (
+                    <div
+                      key={room.groupId}
+                      className={`chatrooms-channel-tab-wrap ${isActive ? 'active' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        className={`chatrooms-channel-tab ${isActive ? 'active' : ''} ${
+                          room.unreadCount > 0 ? 'has-unread' : ''
+                        }`}
+                        data-testid={`sidebar-room-${room.groupId}`}
+                        onClick={() => handleSelectRoom(room.groupId)}
+                      >
+                        <span className="chatrooms-channel-tab-icon">{renderRoomPrefix(room)}</span>
+                        <span className="chatrooms-channel-tab-name">{room.name}</span>
+                        {room.unreadCount > 0 && (
+                          <span
+                            className="chatrooms-unread-pill"
+                            data-testid={`sidebar-unread-${room.groupId}`}
+                            aria-label={`${room.unreadCount} unread messages`}
+                          >
+                            {room.unreadCount}
+                          </span>
+                        )}
+                      </button>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className="chatrooms-tab-gear-btn"
+                          data-testid={`sidebar-mod-room-${room.groupId}`}
+                          title={`Moderate #${room.name}`}
+                          aria-label={`Moderate ${room.name}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onOpenModRoom(room.groupId);
+                          }}
+                        >
+                          <GearIcon />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Embedded Live IRC Chatroom */}
+              <div className="chatrooms-embedded-body">
+                {selectedSidebarGroupId && (
+                  <ChatroomPage
+                    groupId={selectedSidebarGroupId}
+                    embedded
+                    onNavigate={onNavigate}
+                    onOpenAuth={onOpenAuth}
+                    onOpenCreateRoom={onOpenCreateRoom}
+                    onOpenModRoom={onOpenModRoom}
+                  />
+                )}
+              </div>
+            </>
+          )}
+
+          {/* Draggable right-edge resize handle */}
+          <div
+            className="chatrooms-resize-handle"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize chatrooms sidebar"
+            title="Drag to resize chatrooms panel"
+            onPointerDown={handleResizePointerDown}
+          />
+        </div>
       ) : (
+        /* Directory-only mode when already on /chat or /chat/:groupId (avoids duplicate panes) */
         <div className="chatrooms-panel-inner">
           <div className="chatrooms-sidebar-head">
             <div className="chatrooms-sidebar-title-group">
@@ -310,11 +605,7 @@ export const ChatroomsSidebar: React.FC<ChatroomsSidebarProps> = ({
                 <p className="chatrooms-state-copy">
                   Whitelist your npub to access exclusive relay chatrooms.
                 </p>
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  onClick={() => onNavigate('/access')}
-                >
+                <button type="button" className="btn btn-xs" onClick={() => onNavigate('/access')}>
                   ADMISSION →
                 </button>
               </div>
@@ -377,7 +668,7 @@ export const ChatroomsSidebar: React.FC<ChatroomsSidebarProps> = ({
                             return;
                           }
                           e.preventDefault();
-                          onNavigate(`/chat/${encodeURIComponent(room.groupId)}`);
+                          handleSelectRoom(room.groupId);
                         }}
                       >
                         <span className="chatrooms-room-icon">{renderRoomPrefix(room)}</span>

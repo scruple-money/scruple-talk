@@ -359,7 +359,8 @@ describe('NIP-29 Chatrooms routes, sidebar, admin-only gating, messaging & moder
       );
     });
 
-    // Inject relay-signed room metadata + unread message from Alice
+    // Inject two relay-signed rooms: #general opens live inside the embedded sidebar (auto-read),
+    // while #mining has an unread message from Alice.
     act(() => {
       emitToSub('chatrooms-directory', [
         makeEvent({
@@ -386,12 +387,24 @@ describe('NIP-29 Chatrooms routes, sidebar, admin-only gating, messaging & moder
           ],
         }),
         makeEvent({
-          id: 'msg-unread-1',
+          id: 'meta-mining',
+          kind: NOSTR_KINDS.GROUP_METADATA,
+          pubkey: RELAY_PK,
+          created_at: NOW_SEC - 120,
+          tags: [
+            ['d', 'mining'],
+            ['name', 'Mining'],
+            ['about', 'RandomX & pools'],
+            ['public'],
+          ],
+        }),
+        makeEvent({
+          id: 'msg-unread-mining',
           kind: NOSTR_KINDS.GROUP_CHAT_MESSAGE,
           pubkey: ALICE_PK,
           created_at: NOW_SEC - 10,
-          tags: [['-'], ['h', 'general']],
-          content: 'Hello everyone!',
+          tags: [['-'], ['h', 'mining']],
+          content: 'Hashrate looking great!',
         }),
       ]);
     });
@@ -401,14 +414,30 @@ describe('NIP-29 Chatrooms routes, sidebar, admin-only gating, messaging & moder
       '[data-testid="chatrooms-sidebar-toggle"]',
     ) as HTMLButtonElement;
 
-    // Default expanded
+    // Default expanded in embedded 50/50 split chat mode on forum routes
     expect(sidebar.className).toContain('is-expanded');
+    expect(sidebar.className).toContain('is-embedded-chat');
+    expect(sidebar.className).toContain('is-split-50');
+    expect(container.querySelector('[data-testid="chatrooms-embedded-chat"]')).not.toBeNull();
     expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
     expect(toggleBtn.getAttribute('aria-label')).toBe('Collapse chatrooms sidebar');
     expect(container.querySelector('[data-testid="sidebar-room-general"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="sidebar-unread-general"]')?.textContent).toBe(
+    expect(container.querySelector('[data-testid="sidebar-unread-mining"]')?.textContent).toBe(
       '1',
     );
+
+    // Toggle 50/50 split -> compact docked width and back
+    const splitBtn = container.querySelector(
+      '[data-testid="chatrooms-sidebar-split-toggle"]',
+    ) as HTMLButtonElement;
+    act(() => {
+      splitBtn.click();
+    });
+    expect(sidebar.className).toContain('is-compact-dock');
+    act(() => {
+      splitBtn.click();
+    });
+    expect(sidebar.className).toContain('is-split-50');
 
     // Click collapse -> switches to slim rail and persists to localStorage
     act(() => {
@@ -1556,6 +1585,64 @@ describe('NIP-29 Chatrooms routes, sidebar, admin-only gating, messaging & moder
     expect(container.querySelector('[data-testid="chatroom-composer-input"]')).toBeNull();
     expect(container.textContent).not.toContain('Members-only briefing');
     expect(container.textContent).not.toContain('Ghost Room');
+  });
+
+  it('requires non-members to join even open public rooms before showing the IRC composer', () => {
+    setUser('member');
+    act(() => {
+      root.render(
+        <ChatroomsProvider>
+          <ChatroomPage
+            groupId="open-lounge"
+            embedded
+            onNavigate={vi.fn()}
+            onOpenAuth={vi.fn()}
+            onOpenCreateRoom={vi.fn()}
+            onOpenModRoom={vi.fn()}
+          />
+        </ChatroomsProvider>,
+      );
+    });
+
+    act(() => {
+      emitToSub('chatrooms-directory', [
+        makeEvent({
+          id: 'meta-open-lounge',
+          kind: NOSTR_KINDS.GROUP_METADATA,
+          pubkey: RELAY_PK,
+          created_at: NOW_SEC - 60,
+          tags: [['d', 'open-lounge'], ['name', 'Open Lounge'], ['public'], ['open']],
+        }),
+        makeEvent({
+          id: 'members-open-lounge-1',
+          kind: NOSTR_KINDS.GROUP_MEMBERS,
+          pubkey: RELAY_PK,
+          created_at: NOW_SEC - 60,
+          tags: [['d', 'open-lounge'], ['p', ADMIN_PK]],
+        }),
+      ]);
+    });
+
+    // Non-member sees compact join bar instead of composer
+    expect(container.querySelector('[data-testid="chatroom-composer-input"]')).toBeNull();
+    expect(container.querySelector('[data-testid="chatroom-join-banner"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="chatroom-join-submit-btn"]')).not.toBeNull();
+
+    // Once 39002 adds Alice as member, composer immediately appears
+    act(() => {
+      emitToSub('chatrooms-directory', [
+        makeEvent({
+          id: 'members-open-lounge-2',
+          kind: NOSTR_KINDS.GROUP_MEMBERS,
+          pubkey: RELAY_PK,
+          created_at: NOW_SEC - 10,
+          tags: [['d', 'open-lounge'], ['p', ADMIN_PK], ['p', ALICE_PK]],
+        }),
+      ]);
+    });
+
+    expect(container.querySelector('[data-testid="chatroom-composer-input"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="chatroom-join-banner"]')).toBeNull();
   });
 
   it('defines responsive sidebar dimensions (264px / 48px), mobile hiding, reduced-motion, and iOS input sizing in chatrooms.css', () => {

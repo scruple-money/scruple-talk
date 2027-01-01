@@ -482,6 +482,22 @@ describe('@scruple-talk/relay — NIP-29 Relay-Managed Chatrooms Engine', () => 
       '#h': ['town-square'],
     });
 
+    // Non-members MUST join before posting or reacting, even in open public rooms
+    const preJoinMsg = alice.sign(
+      buildGroupChatMessageTemplate({ groupId: 'town-square', content: 'Unjoined message' }),
+    );
+    const preJoinRes = await aliceWs.publish(preJoinMsg);
+    expect(preJoinRes[2]).toBe(false);
+    expect(preJoinRes[3]).toBe(MEMBERSHIP_REQUIRED_MESSAGE);
+
+    // Alice and Bob join open town-square via 9021 (auto-approved)
+    expect(
+      (await aliceWs.publish(alice.sign(buildGroupJoinRequestTemplate({ groupId: 'town-square' }))))[2],
+    ).toBe(true);
+    expect(
+      (await bobWs.publish(bob.sign(buildGroupJoinRequestTemplate({ groupId: 'town-square' }))))[2],
+    ).toBe(true);
+
     // Alice sends kind: 9 chat message and Bob reacts with kind: 7 (with h tag)
     const msg1 = alice.sign(
       buildGroupChatMessageTemplate({ groupId: 'town-square', content: 'Hello Town Square!' }),
@@ -522,6 +538,9 @@ describe('@scruple-talk/relay — NIP-29 Relay-Managed Chatrooms Engine', () => 
     // Create a second group to verify 9005 cross-group isolation
     expect(
       (await adminWs.publish(admin.sign(buildGroupCreateTemplate({ groupId: 'other-room', name: 'Other' }))))[2],
+    ).toBe(true);
+    expect(
+      (await aliceWs.publish(alice.sign(buildGroupJoinRequestTemplate({ groupId: 'other-room' }))))[2],
     ).toBe(true);
     const otherMsg = alice.sign(
       buildGroupChatMessageTemplate({ groupId: 'other-room', content: 'Stay untouched!' }),
@@ -620,7 +639,10 @@ describe('@scruple-talk/relay — NIP-29 Relay-Managed Chatrooms Engine', () => 
     expect(removeSelfOk[2]).toBe(false);
     expect(removeSelfOk[3]).toBe(CANNOT_REMOVE_ADMIN_MESSAGE);
 
-    // Alice can post initially in open room
+    // Alice joins open room via 9021 and can then post
+    expect(
+      (await aliceWs.publish(alice.sign(buildGroupJoinRequestTemplate({ groupId: 'open-chat' }))))[2],
+    ).toBe(true);
     expect(
       (
         await aliceWs.publish(
@@ -810,9 +832,12 @@ describe('@scruple-talk/relay — NIP-29 Relay-Managed Chatrooms Engine', () => 
       kinds: [9, 7, 9000, 9001, 9002, 9005, 9007, 9008, 9009, 9021, 9022, 39000, 39001, 39002, 39003],
     });
 
-    // 1. Public room with 2 older messages
+    // 1. Public room with 2 older messages (Alice joins via 9021 first)
     expect(
       (await adminWs.publish(admin.sign(buildGroupCreateTemplate({ groupId: 'public-room', name: 'Public' }))))[2],
+    ).toBe(true);
+    expect(
+      (await aliceWs.publish(alice.sign(buildGroupJoinRequestTemplate({ groupId: 'public-room' }))))[2],
     ).toBe(true);
     const pubMsg1 = alice.sign(
       buildGroupChatMessageTemplate({ groupId: 'public-room', content: 'pub 1', createdAt: now - 30 }),
@@ -955,13 +980,33 @@ describe('@scruple-talk/relay — NIP-29 Relay-Managed Chatrooms Engine', () => 
 
     // 9021 visibility: visible ONLY to Admin and Bob (requester), NOT Carol or Alice!
     expect(
-      (await adminWs.query('admin-joins', { kinds: [NOSTR_KINDS.GROUP_JOIN_REQUEST] })).map((e) => e.id),
+      (
+        await adminWs.query('admin-joins', {
+          kinds: [NOSTR_KINDS.GROUP_JOIN_REQUEST],
+          '#h': ['private-vault'],
+        })
+      ).map((e) => e.id),
     ).toEqual([bobPendingJoin.id]);
     expect(
-      (await bobWs.query('bob-joins', { kinds: [NOSTR_KINDS.GROUP_JOIN_REQUEST] })).map((e) => e.id),
+      (
+        await bobWs.query('bob-joins', {
+          kinds: [NOSTR_KINDS.GROUP_JOIN_REQUEST],
+          '#h': ['private-vault'],
+        })
+      ).map((e) => e.id),
     ).toEqual([bobPendingJoin.id]);
-    expect(await carolWs.query('carol-joins', { kinds: [NOSTR_KINDS.GROUP_JOIN_REQUEST] })).toEqual([]);
-    expect(await aliceWs.query('alice-joins', { kinds: [NOSTR_KINDS.GROUP_JOIN_REQUEST] })).toEqual([]);
+    expect(
+      await carolWs.query('carol-joins', {
+        kinds: [NOSTR_KINDS.GROUP_JOIN_REQUEST],
+        '#h': ['private-vault'],
+      }),
+    ).toEqual([]);
+    expect(
+      await aliceWs.query('alice-joins', {
+        kinds: [NOSTR_KINDS.GROUP_JOIN_REQUEST],
+        '#h': ['private-vault'],
+      }),
+    ).toEqual([]);
     await carolWs.expectNoMessage(
       (m) => m[0] === 'EVENT' && (m[2] as NostrEvent).id === bobPendingJoin.id,
     );

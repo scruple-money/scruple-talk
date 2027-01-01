@@ -52,7 +52,11 @@ import { useConfig } from './ConfigContext';
 import { useRelay } from './RelayContext';
 
 export const SIDEBAR_COLLAPSED_STORAGE_KEY = 'scruple-talk:chatrooms-sidebar-collapsed';
+export const SIDEBAR_ROOM_STORAGE_KEY = 'scruple-talk:chatrooms-sidebar-room';
+export const SIDEBAR_SPLIT_STORAGE_KEY = 'scruple-talk:chatrooms-sidebar-split';
 const CHATROOMS_READ_STORAGE_PREFIX = 'scruple-talk:chatrooms-read:v1:';
+
+export type SidebarSplitMode = 'split' | 'compact';
 
 export interface ChatroomSummary {
   groupId: string;
@@ -151,6 +155,13 @@ export interface ChatroomsContextValue {
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebar: () => void;
+  /** Selected room displayed inside the embedded desktop chatrooms sidebar. */
+  sidebarGroupId: string | null;
+  setSidebarGroupId: (groupId: string | null) => void;
+  /** Desktop sidebar width mode: `'split'` (~50/50 split) or `'compact'` (380px docked). */
+  sidebarSplitMode: SidebarSplitMode;
+  setSidebarSplitMode: (mode: SidebarSplitMode) => void;
+  toggleSidebarSplitMode: () => void;
   /** Direct ingestion hook (also handy for optimistic updates and testing). */
   ingestEvent: (event: NostrEvent) => void;
   // Actions
@@ -192,6 +203,48 @@ export function saveSidebarCollapsed(collapsed: boolean): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, collapsed ? 'true' : 'false');
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
+
+export function loadSidebarGroupId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_ROOM_STORAGE_KEY);
+    return raw && isValidGroupId(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSidebarGroupId(groupId: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (groupId && isValidGroupId(groupId)) {
+      window.localStorage.setItem(SIDEBAR_ROOM_STORAGE_KEY, groupId);
+    } else {
+      window.localStorage.removeItem(SIDEBAR_ROOM_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
+
+export function loadSidebarSplitMode(): SidebarSplitMode {
+  if (typeof window === 'undefined') return 'split';
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_SPLIT_STORAGE_KEY);
+    return raw === 'compact' ? 'compact' : 'split';
+  } catch {
+    return 'split';
+  }
+}
+
+export function saveSidebarSplitMode(mode: SidebarSplitMode): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SIDEBAR_SPLIT_STORAGE_KEY, mode);
   } catch {
     // Ignore storage quota or private browsing errors
   }
@@ -336,6 +389,12 @@ export function ChatroomsProvider({ children }: { children: ReactNode }): ReactE
   const [sidebarCollapsed, setSidebarCollapsedState] = useState<boolean>(() =>
     loadSidebarCollapsed(),
   );
+  const [sidebarGroupId, setSidebarGroupIdState] = useState<string | null>(() =>
+    loadSidebarGroupId(),
+  );
+  const [sidebarSplitMode, setSidebarSplitModeState] = useState<SidebarSplitMode>(() =>
+    loadSidebarSplitMode(),
+  );
   const [lastReadByGroup, setLastReadByGroup] = useState<Record<string, number>>(() =>
     loadLastReadMap(normalizedPubkey),
   );
@@ -354,6 +413,25 @@ export function ChatroomsProvider({ children }: { children: ReactNode }): ReactE
     setSidebarCollapsedState((prev) => {
       const next = !prev;
       saveSidebarCollapsed(next);
+      return next;
+    });
+  }, []);
+
+  const setSidebarGroupId = useCallback((groupId: string | null) => {
+    const valid = groupId && isValidGroupId(groupId) ? groupId : null;
+    setSidebarGroupIdState(valid);
+    saveSidebarGroupId(valid);
+  }, []);
+
+  const setSidebarSplitMode = useCallback((mode: SidebarSplitMode) => {
+    setSidebarSplitModeState(mode);
+    saveSidebarSplitMode(mode);
+  }, []);
+
+  const toggleSidebarSplitMode = useCallback(() => {
+    setSidebarSplitModeState((prev) => {
+      const next: SidebarSplitMode = prev === 'split' ? 'compact' : 'split';
+      saveSidebarSplitMode(next);
       return next;
     });
   }, []);
@@ -1709,6 +1787,11 @@ export function ChatroomsProvider({ children }: { children: ReactNode }): ReactE
       sidebarCollapsed,
       setSidebarCollapsed,
       toggleSidebar,
+      sidebarGroupId,
+      setSidebarGroupId,
+      sidebarSplitMode,
+      setSidebarSplitMode,
+      toggleSidebarSplitMode,
       ingestEvent,
       createChatroom,
       editChatroomMetadata,
@@ -1750,6 +1833,11 @@ export function ChatroomsProvider({ children }: { children: ReactNode }): ReactE
       sidebarCollapsed,
       setSidebarCollapsed,
       toggleSidebar,
+      sidebarGroupId,
+      setSidebarGroupId,
+      sidebarSplitMode,
+      setSidebarSplitMode,
+      toggleSidebarSplitMode,
       ingestEvent,
       createChatroom,
       editChatroomMetadata,

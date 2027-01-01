@@ -21,7 +21,7 @@ export const CreateChatroomModal: React.FC<CreateChatroomModalProps> = ({
   const [about, setAbout] = useState('');
   const [picture, setPicture] = useState('');
   const [isPrivate, setIsPrivate] = useState(false);
-  const [isRestricted, setIsRestricted] = useState(false);
+  const [isRestricted, setIsRestricted] = useState(true);
   const [isClosed, setIsClosed] = useState(false);
   const [isHidden, setIsHidden] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -35,7 +35,7 @@ export const CreateChatroomModal: React.FC<CreateChatroomModalProps> = ({
       setAbout('');
       setPicture('');
       setIsPrivate(false);
-      setIsRestricted(false);
+      setIsRestricted(true);
       setIsClosed(false);
       setIsHidden(false);
       setError(null);

@@ -866,10 +866,8 @@ export class Nip29Manager {
       return { handled: true, ok: false, message: BANNED_FROM_GROUP_MESSAGE };
     }
 
-    if (group.isRestricted || group.isPrivate) {
-      if (!this.isAdmin(event.pubkey) && !this.isMember(groupId, event.pubkey)) {
-        return { handled: true, ok: false, message: MEMBERSHIP_REQUIRED_MESSAGE };
-      }
+    if (!this.isAdmin(event.pubkey) && !this.isMember(groupId, event.pubkey)) {
+      return { handled: true, ok: false, message: MEMBERSHIP_REQUIRED_MESSAGE };
     }
 
     return { handled: false };

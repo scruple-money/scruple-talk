@@ -15,6 +15,7 @@ import { useRelay } from '../state/RelayContext';
 
 export interface MediaUploaderHandle {
   uploadFiles: (files: FileList | File[]) => void;
+  openPicker: () => void;
 }
 
 interface MediaUploaderProps {
@@ -22,6 +23,7 @@ interface MediaUploaderProps {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  compact?: boolean;
   onUploadingChange?: (uploading: boolean) => void;
 }
 
@@ -58,6 +60,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({
   value,
   onChange,
   disabled = false,
+  compact = false,
   onUploadingChange,
 }) => {
   const { signer, pubkey } = useAuth();
@@ -275,7 +278,12 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({
     [signer, blossomUrl, maxBytes, startUpload],
   );
 
-  useImperativeHandle(ref, () => ({ uploadFiles }), [uploadFiles]);
+  const openPicker = useCallback(() => {
+    if (disabled || !canUpload) return;
+    inputRef.current?.click();
+  }, [disabled, canUpload]);
+
+  useImperativeHandle(ref, () => ({ uploadFiles, openPicker }), [uploadFiles, openPicker]);
 
   const removeAttachment = useCallback(
     (attachment: Attachment) => {
@@ -311,6 +319,89 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({
     () => (maxBytes > 0 ? formatBytes(maxBytes) : 'server limit'),
     [maxBytes],
   );
+
+  if (compact) {
+    return (
+      <div className={`media-uploader-compact ${attachments.length > 0 || uploaderError ? 'has-content' : ''}`}>
+        <input
+          ref={inputRef}
+          type="file"
+          accept="image/*,video/*"
+          multiple
+          hidden
+          onChange={(event) => {
+            if (event.target.files) uploadFiles(event.target.files);
+            event.target.value = '';
+          }}
+        />
+        {uploaderError && (
+          <div className="callout media-uploader-error" role="alert">
+            {uploaderError}
+          </div>
+        )}
+        {attachments.length > 0 && (
+          <ul className="media-attachment-list">
+            {attachments.map((attachment) => (
+              <li key={attachment.id} className={`media-attachment media-attachment-${attachment.status}`}>
+                <div className="media-attachment-thumb">
+                  {attachment.url && attachment.kind === 'image' ? (
+                    <img src={attachment.url} alt={attachment.name} loading="lazy" referrerPolicy="no-referrer" />
+                  ) : (
+                    <span className="media-attachment-kind">
+                      {attachment.kind === 'video' ? 'VIDEO' : 'IMAGE'}
+                    </span>
+                  )}
+                </div>
+                <div className="media-attachment-body">
+                  <div className="media-attachment-name">{attachment.name}</div>
+                  {attachment.status === 'uploading' && (
+                    <>
+                      <div className="media-upload-progress">
+                        <span
+                          className="media-upload-progress-bar"
+                          style={{ width: `${Math.round(attachment.progress * 100)}%` }}
+                        />
+                      </div>
+                      <div className="media-attachment-meta">
+                        UPLOADING {Math.round(attachment.progress * 100)}%
+                      </div>
+                    </>
+                  )}
+                  {attachment.status === 'done' && attachment.url && (
+                    <div className="media-attachment-meta">
+                      <span className="badge badge-olive">ATTACHED</span>
+                      <a
+                        href={attachment.url}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        className="content-link media-attachment-link"
+                      >
+                        OPEN ↗
+                      </a>
+                    </div>
+                  )}
+                  {attachment.status === 'error' && (
+                    <div className="media-attachment-meta media-attachment-error">
+                      {attachment.error ?? 'Upload failed.'}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="media-attachment-remove"
+                  onClick={() => removeAttachment(attachment)}
+                  title={attachment.status === 'uploading' ? 'Cancel upload' : 'Remove attachment'}
+                  aria-label={attachment.status === 'uploading' ? 'Cancel upload' : 'Remove attachment'}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div

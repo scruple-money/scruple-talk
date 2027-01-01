@@ -57,6 +57,8 @@ import { useHydrateProfiles, useProfile } from '../state/useProfile';
 export interface ChatroomPageProps {
   groupId?: string;
   inviteCode?: string;
+  /** When true, renders compact embedded IRC chat directly inside the desktop sidebar. */
+  embedded?: boolean;
   onNavigate: (path: string) => void;
   onOpenAuth: () => void;
   onOpenCreateRoom: () => void;
@@ -194,6 +196,26 @@ const ChatMessageItem: React.FC<ChatMessageItemProps> = ({
   const isAuthorAdmin = adminPubkeySet.has(message.pubkey);
 
   const [busyAction, setBusyAction] = useState<'delete' | 'mod-delete' | 'ban' | null>(null);
+  const [reactOpen, setReactOpen] = useState(false);
+  const reactAnchorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!reactOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (reactAnchorRef.current && !reactAnchorRef.current.contains(e.target as Node)) {
+        setReactOpen(false);
+      }
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setReactOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [reactOpen]);
 
   const mappedReactions = useMemo(() => toReactionBarList(reactions), [reactions]);
 
@@ -227,26 +249,52 @@ const ChatMessageItem: React.FC<ChatMessageItemProps> = ({
     }
   };
 
+  const handleQuickReact = (emoji: string) => {
+    setReactOpen(false);
+    const existing = currentUserPubkey
+      ? reactions.find((r) => r.pubkey === currentUserPubkey && r.emoji === emoji)
+      : undefined;
+    void onToggleReaction(emoji, existing?.id ?? null);
+  };
+
   return (
     <article
       id={`chat-msg-${message.id}`}
       data-testid={`chat-msg-${message.id}`}
       className={`chat-msg ${isOwn ? 'chat-msg--own' : ''} ${highlighted ? 'chat-msg--highlight' : ''}`}
     >
-      <div className="chat-msg-avatar">
-        <ProfileLink
-          pubkey={message.pubkey}
-          onNavigate={onNavigate}
-          title={`View ${displayName}'s profile`}
-        >
-          <Avatar pubkey={message.pubkey} profile={profile} size={34} />
-        </ProfileLink>
-      </div>
+      {message.replyToId && (
+        <div className="chat-msg-quote-row">
+          <QuotedMessagePreview
+            replyToId={message.replyToId}
+            replyToPubkey={message.replyToPubkey}
+            referencedMessage={referencedMessage}
+            onJump={onJumpToMessage}
+          />
+        </div>
+      )}
 
-      <div className="chat-msg-main">
-        <div className="chat-msg-head">
-          <div className="chat-msg-author-row">
-            <span className="chat-msg-author-name">
+      <div className="chat-msg-line">
+        <time
+          className="chat-msg-time"
+          title={formatExactTimestamp(message.createdAt)}
+        >
+          {formatShortTime(message.createdAt)}
+        </time>
+
+        <div className="chat-msg-inline">
+          <span className="chat-msg-speaker">
+            <ProfileLink
+              pubkey={message.pubkey}
+              onNavigate={onNavigate}
+              title={`View ${displayName}'s profile`}
+              className="chat-msg-avatar-link"
+            >
+              <Avatar pubkey={message.pubkey} profile={profile} size={18} />
+            </ProfileLink>
+            <span
+              className={`chat-msg-author-name ${isAuthorAdmin ? 'chat-msg-author-admin' : ''}`}
+            >
               <AuthorName
                 pubkey={message.pubkey}
                 profile={profile}
@@ -255,88 +303,112 @@ const ChatMessageItem: React.FC<ChatMessageItemProps> = ({
               />
             </span>
             {isAuthorAdmin && (
-              <span className="badge badge-rust" data-testid="msg-author-admin-badge">
+              <span
+                className="chat-msg-admin-tag"
+                data-testid="msg-author-admin-badge"
+                title="Relay administrator"
+              >
                 ADMIN
               </span>
             )}
-            {isOwn && <span className="badge badge-neutral">YOU</span>}
-            <time
-              className="chat-msg-time"
-              title={formatExactTimestamp(message.createdAt)}
-            >
-              {formatShortTime(message.createdAt)}
-            </time>
-          </div>
+            <span className="chat-msg-colon" aria-hidden="true">
+              :
+            </span>
+          </span>{' '}
+          <span className="chat-msg-body">
+            <ContentRenderer
+              content={message.content}
+              onImageClick={onImageClick}
+              onOpenTopic={(id) => onNavigate(`/t/${id}`)}
+              onNavigate={onNavigate}
+              forumLinkOptions={forumLinkOptions}
+              renderForumPostPreview={renderForumPostPreview}
+              enableUrlPreviews
+            />
+          </span>
+        </div>
 
-          <div className="chat-msg-actions">
+        <div className={`chat-msg-actions ${reactOpen ? 'is-open' : ''}`}>
+          {currentUserPubkey && (
+            <div className="chat-msg-react-anchor" ref={reactAnchorRef}>
+              <button
+                type="button"
+                className={`chat-act-btn ${reactOpen ? 'active' : ''}`}
+                data-testid={`react-msg-${message.id}`}
+                title="Add reaction"
+                aria-label="Add reaction"
+                aria-expanded={reactOpen}
+                onClick={() => setReactOpen((o) => !o)}
+              >
+                ☺
+              </button>
+              {reactOpen && (
+                <div className="chat-msg-emoji-pop">
+                  <EmojiPicker
+                    onSelect={handleQuickReact}
+                    onClose={() => setReactOpen(false)}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="chat-act-btn"
+            data-testid={`reply-msg-${message.id}`}
+            title="Reply"
+            aria-label="Reply to message"
+            onClick={() => onReply(message)}
+          >
+            ↩
+          </button>
+
+          {isOwn && (
             <button
               type="button"
-              className="btn btn-xs btn-subtle"
-              data-testid={`reply-msg-${message.id}`}
-              onClick={() => onReply(message)}
+              className="chat-act-btn chat-act-btn--danger"
+              data-testid={`delete-own-msg-${message.id}`}
+              title="Delete message"
+              aria-label="Delete message"
+              disabled={busyAction !== null}
+              onClick={() => void handleDeleteOwn()}
             >
-              REPLY
+              {busyAction === 'delete' ? '…' : '×'}
             </button>
+          )}
 
-            {isOwn && (
-              <button
-                type="button"
-                className="btn btn-xs btn-rust-outline"
-                data-testid={`delete-own-msg-${message.id}`}
-                disabled={busyAction !== null}
-                onClick={() => void handleDeleteOwn()}
-              >
-                {busyAction === 'delete' ? 'DELETING…' : 'DELETE'}
-              </button>
-            )}
+          {isViewerAdmin && (
+            <button
+              type="button"
+              className="chat-act-btn chat-act-btn--danger"
+              data-testid={`mod-delete-msg-${message.id}`}
+              title="Mod delete message (NIP-29 9005)"
+              aria-label="Mod delete message"
+              disabled={busyAction !== null}
+              onClick={() => void handleModDelete()}
+            >
+              {busyAction === 'mod-delete' ? '…' : 'DEL'}
+            </button>
+          )}
 
-            {isViewerAdmin && (
-              <button
-                type="button"
-                className="btn btn-xs btn-rust-outline"
-                data-testid={`mod-delete-msg-${message.id}`}
-                disabled={busyAction !== null}
-                onClick={() => void handleModDelete()}
-              >
-                {busyAction === 'mod-delete' ? 'REMOVING…' : 'MOD DELETE'}
-              </button>
-            )}
-
-            {isViewerAdmin && !isAuthorAdmin && (
-              <button
-                type="button"
-                className="btn btn-xs btn-rust-outline"
-                data-testid={`mod-ban-user-${message.id}`}
-                disabled={busyAction !== null}
-                onClick={() => void handleModBan()}
-              >
-                {busyAction === 'ban' ? 'BANNING…' : 'REMOVE / BAN'}
-              </button>
-            )}
-          </div>
+          {isViewerAdmin && !isAuthorAdmin && (
+            <button
+              type="button"
+              className="chat-act-btn chat-act-btn--danger"
+              data-testid={`mod-ban-user-${message.id}`}
+              title="Remove & ban user (NIP-29 9001)"
+              aria-label="Remove and ban user"
+              disabled={busyAction !== null}
+              onClick={() => void handleModBan()}
+            >
+              {busyAction === 'ban' ? '…' : 'BAN'}
+            </button>
+          )}
         </div>
+      </div>
 
-        {message.replyToId && (
-          <QuotedMessagePreview
-            replyToId={message.replyToId}
-            replyToPubkey={message.replyToPubkey}
-            referencedMessage={referencedMessage}
-            onJump={onJumpToMessage}
-          />
-        )}
-
-        <div className="chat-msg-body">
-          <ContentRenderer
-            content={message.content}
-            onImageClick={onImageClick}
-            onOpenTopic={(id) => onNavigate(`/t/${id}`)}
-            onNavigate={onNavigate}
-            forumLinkOptions={forumLinkOptions}
-            renderForumPostPreview={renderForumPostPreview}
-            enableUrlPreviews
-          />
-        </div>
-
+      {mappedReactions.length > 0 && (
         <div className="chat-msg-reactions">
           <ReactionBar
             reactions={mappedReactions}
@@ -346,7 +418,7 @@ const ChatMessageItem: React.FC<ChatMessageItemProps> = ({
             onToggleReaction={onToggleReaction}
           />
         </div>
-      </div>
+      )}
     </article>
   );
 };
@@ -398,13 +470,14 @@ const DrawerKeyIcon: React.FC = () => (
 
 function renderDrawerRoomPrefix(room: ChatroomSummary): React.ReactNode {
   if (room.isPrivate) return <DrawerLockIcon />;
-  if (room.isClosed || room.isRestricted) return <DrawerKeyIcon />;
+  if (room.isClosed) return <DrawerKeyIcon />;
   return <span className="chatrooms-hash-glyph" aria-hidden="true">#</span>;
 }
 
 export function ChatroomPage({
   groupId,
   inviteCode,
+  embedded = false,
   onNavigate,
   onOpenAuth,
   onOpenCreateRoom,
@@ -1400,6 +1473,16 @@ export function ChatroomPage({
   }
 
   if (!activeRoom) {
+    if (embedded) {
+      return (
+        <div className="chatroom-shell chatroom-shell--embedded" data-testid="chatroom-view">
+          <div className="chatroom-stream-empty">
+            <span className="status-dot status-dot-gold status-dot-pulse" />
+            <span className="mono-label">LOADING #{validGroupId}…</span>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="container page-section">
         <div className="panel-elevated chatroom-empty-panel">
@@ -1410,11 +1493,9 @@ export function ChatroomPage({
     );
   }
 
-  const requiresMembershipToPost = activeRoom.isRestricted || activeRoom.isPrivate;
-  const showJoinBanner =
-    !isAdmin && !isMember && (requiresMembershipToPost || Boolean(inviteCode));
-  const canPost =
-    isAdmin || (!isBanned && (!requiresMembershipToPost || isMember));
+  // Every non-admin member MUST join a chatroom (kind: 9021) before posting or reacting.
+  const canPost = isAdmin || (!isBanned && isMember);
+  const showJoinBanner = !isAdmin && !isMember;
 
   // Build message stream with date dividers
   const streamItems: Array<
@@ -1435,23 +1516,25 @@ export function ChatroomPage({
     streamItems.push({ type: 'message', key: msg.id, message: msg });
   }
 
-  return (
-    <div className="container page-section chatroom-view-page" data-testid="chatroom-view">
-      {mobileRoomsDrawer}
-
-      <div className="chatroom-shell panel-elevated">
-        {/* Room Header */}
+  const chatShell = (
+    <div
+      className={embedded ? 'chatroom-shell chatroom-shell--embedded' : 'chatroom-shell panel-elevated'}
+      data-testid={embedded ? 'chatroom-view' : undefined}
+    >
+        {/* Compact Single-Line IRC Channel Header */}
         <header className="chatroom-head">
           <div className="chatroom-head-left">
-            <button
-              type="button"
-              className="btn btn-xs btn-subtle chatroom-mobile-rooms-btn"
-              data-testid="mobile-rooms-drawer-toggle"
-              aria-label="Open chatrooms list"
-              onClick={() => setMobileDrawerOpen(true)}
-            >
-              ☰ ROOMS
-            </button>
+            {!embedded && (
+              <button
+                type="button"
+                className="btn btn-xs btn-subtle chatroom-mobile-rooms-btn"
+                data-testid="mobile-rooms-drawer-toggle"
+                aria-label="Open chatrooms list"
+                onClick={() => setMobileDrawerOpen(true)}
+              >
+                ☰ ROOMS
+              </button>
+            )}
 
             {activeRoom.picture ? (
               <img
@@ -1471,14 +1554,16 @@ export function ChatroomPage({
                 <h1 className="chatroom-head-title" data-testid="chatroom-title">
                   {activeRoom.name}
                 </h1>
+                {activeRoom.about && (
+                  <span className="chatroom-head-topic" title={activeRoom.about}>
+                    — {activeRoom.about}
+                  </span>
+                )}
                 <RoomAccessBadges room={activeRoom} />
                 <span className="badge badge-neutral" data-testid="chatroom-member-count">
                   {activeMembers.length} {activeMembers.length === 1 ? 'MEMBER' : 'MEMBERS'}
                 </span>
               </div>
-              {activeRoom.about && (
-                <p className="chatroom-head-about">{activeRoom.about}</p>
-              )}
             </div>
           </div>
 
@@ -1493,7 +1578,7 @@ export function ChatroomPage({
                 disabled={membershipBusy}
                 onClick={() => void handleJoinSubmit()}
               >
-                {membershipBusy ? 'JOINING…' : 'JOIN ROOM'}
+                {membershipBusy ? 'JOINING…' : 'JOIN'}
               </button>
             )}
 
@@ -1511,16 +1596,18 @@ export function ChatroomPage({
 
             {isAdmin && (
               <>
-                <span className="badge badge-rust" data-testid="chatroom-admin-badge">
-                  ADMIN
-                </span>
+                {!embedded && (
+                  <span className="badge badge-rust" data-testid="chatroom-admin-badge">
+                    ADMIN
+                  </span>
+                )}
                 <button
                   type="button"
                   className="btn btn-xs btn-subtle"
                   data-testid="chatroom-moderate-btn"
                   onClick={() => onOpenModRoom(activeRoom.groupId)}
                 >
-                  MODERATE / SETTINGS
+                  MODERATE
                   {activePendingRequests.length > 0 && (
                     <span className="nav-unread-count" style={{ marginLeft: '0.2rem' }}>
                       {activePendingRequests.length}
@@ -1528,6 +1615,22 @@ export function ChatroomPage({
                   )}
                 </button>
               </>
+            )}
+
+            {embedded && (
+              <a
+                href={`/chat/${encodeURIComponent(activeRoom.groupId)}`}
+                className="chat-act-btn"
+                title={`Open #${activeRoom.name} full-screen`}
+                aria-label={`Open ${activeRoom.name} full-screen`}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  onNavigate(`/chat/${encodeURIComponent(activeRoom.groupId)}`);
+                }}
+              >
+                ↗
+              </a>
             )}
           </div>
         </header>
@@ -1544,80 +1647,6 @@ export function ChatroomPage({
               <div className="callout chatroom-banner" role="alert">
                 {membershipError ?? actionError}
               </div>
-            )}
-          </div>
-        )}
-
-        {/* Join / Restricted Banner */}
-        {showJoinBanner && (
-          <div className="chatroom-join-banner" data-testid="chatroom-join-banner">
-            {isBanned ? (
-              <div className="callout">
-                <div className="mono-label" style={{ color: 'var(--rust)', marginBottom: '0.2rem' }}>
-                  ACCESS REVOKED
-                </div>
-                You have been removed or banned from <strong>#{activeRoom.name}</strong> by a relay
-                administrator.
-              </div>
-            ) : hasPendingJoinRequest ? (
-              <div className="callout callout-gold">
-                <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '0.2rem' }}>
-                  JOIN REQUEST PENDING
-                </div>
-                Your <code className="inline-code">kind: 9021</code> join request for{' '}
-                <strong>#{activeRoom.name}</strong> is awaiting approval from a relay administrator.
-              </div>
-            ) : (
-              <form className="chatroom-join-form" onSubmit={handleJoinSubmit}>
-                <div>
-                  <div className="mono-label" style={{ color: 'var(--rust)', marginBottom: '0.25rem' }}>
-                    {activeRoom.isPrivate
-                      ? 'PRIVATE CHATROOM · MEMBERSHIP REQUIRED'
-                      : 'RESTRICTED CHATROOM · JOIN TO POST'}
-                  </div>
-                  <p className="muted" style={{ fontSize: '0.9rem' }}>
-                    {activeRoom.isClosed
-                      ? 'Enter an invite code to join immediately, or send a join request for admin approval.'
-                      : 'Send a NIP-29 join request (kind: 9021) to join this chatroom.'}
-                  </p>
-                </div>
-
-                <div className="chatroom-join-controls">
-                  {(activeRoom.isClosed || Boolean(inviteCode)) && (
-                    <input
-                      type="text"
-                      className="input input-mono"
-                      data-testid="chatroom-invite-input"
-                      placeholder="Invite code (optional if requesting approval)"
-                      aria-label="Invite code"
-                      value={joinCodeInput}
-                      onChange={(e) => setJoinCodeInput(e.target.value)}
-                      disabled={membershipBusy}
-                    />
-                  )}
-                  <input
-                    type="text"
-                    className="input"
-                    placeholder="Optional note to admins"
-                    aria-label="Join note"
-                    value={joinReasonInput}
-                    onChange={(e) => setJoinReasonInput(e.target.value)}
-                    disabled={membershipBusy}
-                  />
-                  <button
-                    type="submit"
-                    className="btn btn-sm"
-                    data-testid="chatroom-join-submit-btn"
-                    disabled={membershipBusy}
-                  >
-                    {membershipBusy
-                      ? 'SENDING…'
-                      : activeRoom.isClosed && !joinCodeInput.trim()
-                        ? 'REQUEST TO JOIN →'
-                        : 'JOIN CHATROOM →'}
-                  </button>
-                </div>
-              </form>
             )}
           </div>
         )}
@@ -1720,11 +1749,20 @@ export function ChatroomPage({
           )}
         </div>
 
-        {/* Rich Chat Composer */}
+        {/* Compact Single-Row IRC Composer */}
         {canPost ? (
           <form
             className="chatroom-composer"
             data-testid="chatroom-composer"
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+            }}
+            onDrop={(e) => {
+              if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                e.preventDefault();
+                uploaderRef.current?.uploadFiles(e.dataTransfer.files);
+              }
+            }}
             onSubmit={(e) => {
               e.preventDefault();
               void handleSend();
@@ -1734,7 +1772,7 @@ export function ChatroomPage({
               <div className="chat-reply-banner" data-testid="chat-reply-banner">
                 <div className="chat-reply-banner-text">
                   <span className="mono-micro" style={{ color: 'var(--rust)' }}>
-                    REPLYING TO @{getDisplayName(replyTarget.pubkey, replyAuthorProfile)}
+                    ↩ @{getDisplayName(replyTarget.pubkey, replyAuthorProfile)}
                   </span>
                   <span className="chat-reply-banner-snippet">
                     {replyTarget.content.replace(/\s+/g, ' ').trim().slice(0, 100)}
@@ -1742,11 +1780,11 @@ export function ChatroomPage({
                 </div>
                 <button
                   type="button"
-                  className="btn btn-xs btn-subtle"
+                  className="chat-act-btn"
                   onClick={() => setReplyTarget(null)}
                   aria-label="Cancel reply"
                 >
-                  CLEAR ×
+                  ×
                 </button>
               </div>
             )}
@@ -1756,6 +1794,15 @@ export function ChatroomPage({
                 {sendError}
               </div>
             )}
+
+            <MediaUploader
+              ref={uploaderRef}
+              value={draftText}
+              onChange={setDraftText}
+              disabled={sending}
+              compact
+              onUploadingChange={setMediaUploading}
+            />
 
             <div className="chat-composer-row">
               <div className="chat-composer-field">
@@ -1769,12 +1816,37 @@ export function ChatroomPage({
                   />
                 )}
 
+                {Boolean(optionalConfig?.config.blossomUrl?.trim()) && (
+                  <button
+                    type="button"
+                    className="chat-composer-icon-btn"
+                    title="Attach image or video (or paste/drop)"
+                    aria-label="Attach image or video"
+                    onClick={() => uploaderRef.current?.openPicker()}
+                    disabled={sending}
+                  >
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="square"
+                      strokeLinejoin="miter"
+                      aria-hidden="true"
+                    >
+                      <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                    </svg>
+                  </button>
+                )}
+
                 <textarea
                   ref={composerRef}
                   className="chat-composer-textarea"
                   data-testid="chatroom-composer-input"
-                  rows={2}
-                  placeholder={`Message #${activeRoom.name}… (@ to mention, Enter to send, Shift+Enter for newline)`}
+                  rows={1}
+                  placeholder={`Message #${activeRoom.name}…`}
                   value={draftText}
                   onChange={(e) => {
                     const next = e.target.value;
@@ -1815,7 +1887,7 @@ export function ChatroomPage({
                 <div className="dm-emoji-anchor" ref={emojiWrapRef}>
                   <button
                     type="button"
-                    className={`dm-emoji-btn ${emojiOpen ? 'active' : ''}`}
+                    className={`chat-composer-icon-btn ${emojiOpen ? 'active' : ''}`}
                     title="Insert emoji"
                     aria-label="Insert emoji"
                     aria-expanded={emojiOpen}
@@ -1835,32 +1907,75 @@ export function ChatroomPage({
 
               <button
                 type="submit"
-                className="btn dm-send-btn"
+                className="btn btn-sm chat-send-btn"
                 data-testid="chatroom-send-btn"
                 disabled={!draftText.trim() || sending || mediaUploading}
               >
-                {sending ? 'SIGNING…' : mediaUploading ? 'UPLOADING…' : 'SEND →'}
+                {sending ? '…' : mediaUploading ? '↑' : 'SEND'}
               </button>
             </div>
-
-            <div className="chat-composer-media">
-              <MediaUploader
-                ref={uploaderRef}
-                value={draftText}
-                onChange={setDraftText}
-                disabled={sending}
-                onUploadingChange={setMediaUploading}
-              />
-            </div>
-
-            <div className="dm-composer-hint">
-              <span className="dm-composer-hint-left">
-                <span className="badge badge-olive">NIP-29 KIND 9</span>
-                <span>NIP-70 [&quot;-&quot;] · Stays inside this relay</span>
-              </span>
-              <span className="dm-composer-kbd">ENTER SEND · SHIFT+ENTER NEWLINE</span>
-            </div>
           </form>
+        ) : showJoinBanner ? (
+          <div className="chatroom-join-footer" data-testid="chatroom-join-banner">
+            {isBanned ? (
+              <div className="chatroom-join-footer-notice is-danger">
+                <span className="mono-micro" style={{ color: 'var(--rust)' }}>
+                  BANNED · You cannot chat in #{activeRoom.name}.
+                </span>
+              </div>
+            ) : hasPendingJoinRequest ? (
+              <div className="chatroom-join-footer-notice is-pending">
+                <span className="mono-micro" style={{ color: 'var(--gold)' }}>
+                  JOIN REQUEST PENDING · Awaiting admin approval for #{activeRoom.name}.
+                </span>
+              </div>
+            ) : (
+              <form className="chatroom-join-footer-form" onSubmit={handleJoinSubmit}>
+                <span className="chatroom-join-footer-label">
+                  {activeRoom.isClosed
+                    ? `Join #${activeRoom.name} with an invite or request approval`
+                    : `Join #${activeRoom.name} as a member to chat`}
+                </span>
+                <div className="chatroom-join-footer-controls">
+                  {(activeRoom.isClosed || Boolean(inviteCode)) && (
+                    <input
+                      type="text"
+                      className="input input-mono chatroom-join-footer-input"
+                      data-testid="chatroom-invite-input"
+                      placeholder="Invite code (optional)"
+                      aria-label="Invite code"
+                      value={joinCodeInput}
+                      onChange={(e) => setJoinCodeInput(e.target.value)}
+                      disabled={membershipBusy}
+                    />
+                  )}
+                  {activeRoom.isClosed && (
+                    <input
+                      type="text"
+                      className="input chatroom-join-footer-input"
+                      placeholder="Note to admin (optional)"
+                      aria-label="Join note"
+                      value={joinReasonInput}
+                      onChange={(e) => setJoinReasonInput(e.target.value)}
+                      disabled={membershipBusy}
+                    />
+                  )}
+                  <button
+                    type="submit"
+                    className="btn btn-xs btn-olive"
+                    data-testid="chatroom-join-submit-btn"
+                    disabled={membershipBusy}
+                  >
+                    {membershipBusy
+                      ? 'JOINING…'
+                      : activeRoom.isClosed && !joinCodeInput.trim()
+                        ? 'REQUEST TO JOIN →'
+                        : `JOIN #${activeRoom.name.toUpperCase()} →`}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         ) : (
           <div className="chatroom-composer-locked">
             <span className="mono-micro muted">
@@ -1870,8 +1985,26 @@ export function ChatroomPage({
             </span>
           </div>
         )}
-      </div>
+    </div>
+  );
 
+  if (embedded) {
+    return (
+      <>
+        {chatShell}
+        <ImageLightbox
+          url={lightbox?.url ?? null}
+          alt={lightbox?.alt}
+          onClose={() => setLightbox(null)}
+        />
+      </>
+    );
+  }
+
+  return (
+    <div className="container page-section chatroom-view-page" data-testid="chatroom-view">
+      {mobileRoomsDrawer}
+      {chatShell}
       <ImageLightbox
         url={lightbox?.url ?? null}
         alt={lightbox?.alt}
