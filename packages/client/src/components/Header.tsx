@@ -97,6 +97,7 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   const isLoggedIn = Boolean(pubkey);
+  const showAdmissionLink = !(isLoggedIn && isWhitelistedConnected);
   const displayName = pubkey ? getDisplayName(pubkey, profile) : '';
   const hasMenuBadges =
     isLoggedIn && (totalUnreadDms > 0 || tradeActionCount > 0 || totalUnreadChatrooms > 0);
@@ -181,47 +182,119 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             )}
           </a>
-          <a
-            href="/leaderboards"
-            className={`nav-link ${isLeaderboardsActive ? 'active' : ''}`}
-            data-testid="nav-leaderboards-link"
-            onClick={(e) => navClick(e, '/leaderboards')}
-          >
-            LEADERBOARDS
-          </a>
-          <a
-            href="/nostr"
-            className={`nav-link ${isNostrActive ? 'active' : ''}`}
-            data-testid="nav-nostr-link"
-            onClick={(e) => navClick(e, '/nostr')}
-          >
-            NOSTR
-          </a>
-          {isLoggedIn && (
-            <a
-              href="/messages"
-              className={`nav-link nav-link-messages ${isMessagesActive ? 'active' : ''}`}
-              data-testid="nav-messages-link"
-              onClick={(e) => navClick(e, '/messages')}
-            >
-              MESSAGES
-              {totalUnreadDms > 0 && (
-                <span
-                  className="nav-unread-count"
-                  aria-label={`${totalUnreadDms} unread messages`}
+          <span className="nav-icon-divider" aria-hidden="true" />
+          <span className="nav-icon-group">
+            <span className="nav-icon-wrap">
+              <a
+                href="/leaderboards"
+                className={`nav-link nav-icon-link ${isLeaderboardsActive ? 'active' : ''}`}
+                data-testid="nav-leaderboards-link"
+                aria-label="Leaderboards"
+                title="Leaderboards"
+                onClick={(e) => navClick(e, '/leaderboards')}
+              >
+                <svg
+                  className="nav-icon-svg"
+                  width="17"
+                  height="17"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  aria-hidden="true"
                 >
-                  {totalUnreadDms}
+                  <rect x="3" y="12" width="4.5" height="9" />
+                  <rect x="9.75" y="4" width="4.5" height="17" />
+                  <rect x="16.5" y="8.5" width="4.5" height="12.5" />
+                </svg>
+              </a>
+              <span className="nav-icon-tip" aria-hidden="true">
+                Leaderboards
+              </span>
+            </span>
+
+            <span className="nav-icon-wrap">
+              <a
+                href="/nostr"
+                className={`nav-link nav-icon-link ${isNostrActive ? 'active' : ''}`}
+                data-testid="nav-nostr-link"
+                aria-label="Nostr"
+                title="Nostr"
+                onClick={(e) => navClick(e, '/nostr')}
+              >
+                <svg
+                  className="nav-icon-svg"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 256 256"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M210.8 199.4c0 3.1-2.5 5.7-5.7 5.7h-68c-3.1 0-5.7-2.5-5.7-5.7v-15.5c.3-19 2.3-37.2 6.5-45.5 2.5-5 6.7-7.7 11.5-9.1 9.1-2.7 24.9-.9 31.7-1.2 0 0 20.4.8 20.4-10.7s-9.1-8.6-9.1-8.6c-10 .3-17.7-.4-22.6-2.4-8.3-3.3-8.6-9.2-8.6-11.2-.4-23.1-34.5-25.9-64.5-20.1-32.8 6.2.4 53.3.4 116.1v8.4c0 3.1-2.6 5.6-5.7 5.6H57.7c-3.1 0-5.7-2.5-5.7-5.7v-144c0-3.1 2.5-5.7 5.7-5.7h31.7c3.1 0 5.7 2.5 5.7 5.7 0 4.7 5.2 7.2 9 4.5 11.4-8.2 26-12.5 42.4-12.5 36.6 0 64.4 21.4 64.4 68.7v83.2ZM150 99.3c0-6.7-5.4-12.1-12.1-12.1s-12.1 5.4-12.1 12.1 5.4 12.1 12.1 12.1S150 106 150 99.3Z" />
+                </svg>
+              </a>
+              <span className="nav-icon-tip" aria-hidden="true">
+                Nostr
+              </span>
+            </span>
+
+            {isLoggedIn && (
+              <span className="nav-icon-wrap">
+                <a
+                  href="/messages"
+                  className={`nav-link nav-icon-link nav-link-messages ${isMessagesActive ? 'active' : ''}`}
+                  data-testid="nav-messages-link"
+                  aria-label={
+                    totalUnreadDms > 0
+                      ? `Messages (${totalUnreadDms} unread)`
+                      : 'Messages'
+                  }
+                  title={
+                    totalUnreadDms > 0
+                      ? `Messages (${totalUnreadDms} unread)`
+                      : 'Messages'
+                  }
+                  onClick={(e) => navClick(e, '/messages')}
+                >
+                  <svg
+                    className="nav-icon-svg"
+                    width="17"
+                    height="17"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="square"
+                    strokeLinejoin="miter"
+                    aria-hidden="true"
+                  >
+                    <rect x="2.5" y="4.5" width="19" height="15" />
+                    <path d="M3 5.5l9 7 9-7" />
+                  </svg>
+                  {totalUnreadDms > 0 && (
+                    <span
+                      className="nav-unread-count nav-icon-bubble"
+                      data-testid="nav-messages-unread-bubble"
+                      aria-label={`${totalUnreadDms} unread messages`}
+                    >
+                      {totalUnreadDms > 99 ? '99+' : totalUnreadDms}
+                    </span>
+                  )}
+                </a>
+                <span className="nav-icon-tip" aria-hidden="true">
+                  {totalUnreadDms > 0 ? `Messages · ${totalUnreadDms}` : 'Messages'}
                 </span>
-              )}
+              </span>
+            )}
+          </span>
+          {showAdmissionLink && (
+            <a
+              href="/access"
+              className={`nav-link ${currentPath === '/access' ? 'active' : ''}`}
+              data-testid="nav-admission-link"
+              onClick={(e) => navClick(e, '/access')}
+            >
+              ADMISSION
             </a>
           )}
-          <a
-            href="/access"
-            className={`nav-link ${currentPath === '/access' ? 'active' : ''}`}
-            onClick={(e) => navClick(e, '/access')}
-          >
-            ADMISSION
-          </a>
         </nav>
 
         <div className="header-actions">
@@ -590,10 +663,17 @@ export const Header: React.FC<HeaderProps> = ({
                 </span>
               </a>
             )}
-            <a href="/access" className="mobile-nav-link" onClick={(e) => navClick(e, '/access')}>
-              <span className="idx">{isLoggedIn ? '08' : '07'}</span>
-              <span className="label">Admission &amp; Whitelist</span>
-            </a>
+            {showAdmissionLink && (
+              <a
+                href="/access"
+                className="mobile-nav-link"
+                data-testid="mobile-nav-admission-link"
+                onClick={(e) => navClick(e, '/access')}
+              >
+                <span className="idx">{isLoggedIn ? '08' : '07'}</span>
+                <span className="label">Admission &amp; Whitelist</span>
+              </a>
+            )}
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
             <button

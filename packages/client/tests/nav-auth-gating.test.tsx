@@ -193,8 +193,11 @@ describe('Logged-in-only navigation, notifications indicator, and profile DM but
     expect(loggedOutHtml).not.toContain('EXPLORER');
     expect(loggedOutHtml).toContain('data-testid="nav-leaderboards-link"');
     expect(loggedOutHtml).toContain('href="/leaderboards"');
-    expect(loggedOutHtml).toContain('LEADERBOARDS');
-    expect(loggedOutHtml).toContain('nav-link active');
+    expect(loggedOutHtml).toContain('aria-label="Leaderboards"');
+    expect(loggedOutHtml).toContain('data-testid="nav-nostr-link"');
+    expect(loggedOutHtml).toContain('aria-label="Nostr"');
+    expect(loggedOutHtml).toContain('data-testid="nav-admission-link"');
+    expect(loggedOutHtml).toContain('nav-link nav-icon-link active');
 
     // Logged in interactive desktop + mobile drawer check
     authState.pubkey = ALICE_PK;
@@ -270,17 +273,39 @@ describe('Logged-in-only navigation, notifications indicator, and profile DM but
 
     expect(html).toContain('data-testid="nav-messages-link"');
     expect(html).toContain('href="/messages"');
-    expect(html).toContain('MESSAGES');
+    expect(html).toContain('aria-label="Messages"');
     expect(html).toContain('data-testid="notifications-bell"');
     expect(html).not.toContain('data-testid="notif-unread-dot"');
+    expect(html).not.toContain('data-testid="nav-messages-unread-bubble"');
+    // Logged in and admitted -> ADMISSION link is hidden from top bar
+    expect(html).not.toContain('data-testid="nav-admission-link"');
   });
 
-  it('shows unread dot on notifications bell and unread badge on MESSAGES when unread notifications exist', () => {
+  it('keeps ADMISSION link visible when logged in but not yet admitted (unpaid/restricted)', () => {
+    authState.pubkey = ALICE_PK;
+    authState.npub = pubkeyToNpub(ALICE_PK);
+    authState.mode = 'nip07';
+    relayState.isWhitelistedConnected = false;
+    relayState.isRestricted = true;
+
+    const html = renderToStaticMarkup(
+      React.createElement(Header, {
+        currentPath: '/',
+        onNavigate: () => {},
+        onOpenAuth: () => {},
+      }),
+    );
+
+    expect(html).toContain('data-testid="nav-admission-link"');
+    expect(html).toContain('ADMISSION');
+  });
+
+  it('shows unread dot on notifications bell and unread bubble with count on Messages envelope icon', () => {
     authState.pubkey = ALICE_PK;
     authState.npub = pubkeyToNpub(ALICE_PK);
     authState.mode = 'nip07';
     relayState.isWhitelistedConnected = true;
-    messagesState.totalUnreadDms = 1;
+    messagesState.totalUnreadDms = 3;
     notificationsState.hasUnread = true;
     notificationsState.unreadCount = 2;
 
@@ -293,6 +318,8 @@ describe('Logged-in-only navigation, notifications indicator, and profile DM but
     );
 
     expect(html).toContain('data-testid="nav-messages-link"');
+    expect(html).toContain('data-testid="nav-messages-unread-bubble"');
+    expect(html).toContain('>3<');
     expect(html).toContain('data-testid="notifications-bell"');
     expect(html).toContain('data-testid="notif-unread-dot"');
     expect(html).toContain('nav-unread-count');
