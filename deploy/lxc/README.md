@@ -120,3 +120,10 @@ so top it up before the last addresses are claimed.
 - `WHITELIST_SEED_PUBKEYS` is empty by default; add comma-separated
   `npub1…`/hex operator pubkeys there and restart if you want pre-whitelisted
   accounts.
+- **NIP-29 Chatrooms & Relay Admins:** Configure `ADMIN_NPUBS` (or
+  `ADMIN_PUBKEYS`, comma-separated `npub1…` or 64-char hex) in
+  `/etc/scruple-talk/scruple-talk.env` to grant admin rights (auto-whitelisted,
+  Blossom blob moderation, and exclusive NIP-29 chatroom creation/moderation).
+  Set `RELAY_SECRET_KEY` (64-char hex or `nsec1…`) to pin the relay's NIP-29
+  metadata signing identity, or leave it unset to auto-generate and persist it
+  in SQLite `server_kv` (`relay_nip29_secret_key`).

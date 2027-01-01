@@ -90,7 +90,7 @@ function incomingWinsTieBreak(
  * - Indexed NIP-01 filter queries
  */
 export class SQLiteEventStore {
-  private readonly db: DatabaseSync;
+  readonly db: DatabaseSync;
   private readonly stmtHasEvent: StatementSync;
   private readonly stmtGetRawById: StatementSync;
   private readonly stmtGetTargetById: StatementSync;
@@ -348,6 +348,58 @@ export class SQLiteEventStore {
             created_at: Number(row.created_at),
             raw_json: row.raw_json,
           });
+        }
+      }
+    }
+
+    const events = Array.from(byId.values());
+    events.sort((a, b) => {
+      if (b.created_at !== a.created_at) {
+        return b.created_at - a.created_at;
+      }
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+    return events;
+  }
+
+  /**
+   * Execute NIP-01 filters (logical OR across filters), applying `predicate`
+   * before enforcing each filter's `limit` so filtered-out private/hidden or
+   * gift-wrap events never consume a subscriber's `limit` slots.
+   */
+  queryRawEventsFiltered(
+    filters: readonly NostrFilter[],
+    predicate: (row: RawStoredEvent) => boolean,
+    maxLimit = DEFAULT_RELAY_LIMITS.max_limit,
+  ): RawStoredEvent[] {
+    const byId = new Map<string, RawStoredEvent>();
+
+    for (const filter of filters) {
+      const effectiveLimit =
+        filter.limit !== undefined ? Math.min(filter.limit, maxLimit) : maxLimit;
+      if (effectiveLimit <= 0) continue;
+
+      const compiled = compileFilterToSql(filter, maxLimit, { omitLimit: true });
+      if (!compiled) continue;
+
+      const stmt = this.db.prepare(compiled.sql);
+      let acceptedForFilter = 0;
+      for (const rawRow of stmt.iterate(...compiled.params) as IterableIterator<RawEventRow>) {
+        const row: RawStoredEvent = {
+          id: rawRow.id,
+          kind: Number(rawRow.kind),
+          created_at: Number(rawRow.created_at),
+          raw_json: rawRow.raw_json,
+        };
+        if (!predicate(row)) {
+          continue;
+        }
+        if (!byId.has(row.id)) {
+          byId.set(row.id, row);
+        }
+        acceptedForFilter += 1;
+        if (acceptedForFilter >= effectiveLimit) {
+          break;
         }
       }
     }

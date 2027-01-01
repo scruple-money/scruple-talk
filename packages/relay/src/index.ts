@@ -8,6 +8,7 @@ import {
   type Nip11Options,
   type RelayLimits,
 } from './nip11.js';
+import { Nip29Manager } from './nip29.js';
 import { NostrRelay } from './relay.js';
 import { SQLiteEventStore } from './store.js';
 import { SQLiteWhitelistStore } from './whitelist.js';
@@ -49,10 +50,29 @@ export {
 } from './whitelist.js';
 
 export {
+  ADMIN_ONLY_MODERATION_MESSAGE,
+  BANNED_FROM_GROUP_MESSAGE,
+  CANNOT_REMOVE_ADMIN_MESSAGE,
+  FORGED_GROUP_METADATA_MESSAGE,
+  GROUP_ALREADY_EXISTS_MESSAGE,
+  GROUP_ID_INVALID_MESSAGE,
+  GROUP_NOT_FOUND_MESSAGE,
+  MEMBERSHIP_REQUIRED_MESSAGE,
+  MULTIPLE_H_TAGS_MESSAGE,
+  Nip29Manager,
+  RELAY_NIP29_SECRET_KEY_KV_KEY,
+  type Nip29BroadcastItem,
+  type Nip29EventResult,
+  type Nip29GroupRecord,
+  type Nip29ManagerOptions,
+} from './nip29.js';
+
+export {
   compileFilterToSql,
   matchesAnyFilter,
   matchesFilter,
   validateFilter,
+  type CompileFilterOptions,
   type CompiledSqlQuery,
   type FilterValidationResult,
 } from './filters.js';
@@ -95,10 +115,15 @@ export interface RelayModuleConfig {
   nip11?: Omit<Nip11Options, 'limits' | 'paths'>;
   whitelistStore?: WhitelistStore;
   eventStore?: SQLiteEventStore;
+  relaySecretKey?: Uint8Array | string;
+  adminPubkeys?: readonly string[];
 }
 
 export interface RelayModule {
   relay: NostrRelay;
+  nip29: Nip29Manager;
+  relayPubkey: string;
+  adminPubkeys: readonly string[];
   eventStore: SQLiteEventStore;
   whitelistStore: WhitelistStore;
   nip11Handler: HttpHandler;
@@ -120,12 +145,19 @@ export function createRelayModule(config: RelayModuleConfig): RelayModule {
   const wsPaths = config.wsPaths ?? ['/', '/ws'];
   const eventStore = config.eventStore ?? new SQLiteEventStore(config.db);
   const whitelistStore = config.whitelistStore ?? new SQLiteWhitelistStore(config.db);
+  const nip29 = new Nip29Manager({
+    db: config.db,
+    eventStore,
+    relaySecretKey: config.relaySecretKey,
+    adminPubkeys: config.adminPubkeys,
+  });
 
   const relay = new NostrRelay({
     relayPublicUrl: config.relayPublicUrl,
     additionalAllowedRelayUrls: config.additionalAllowedRelayUrls,
     eventStore,
     whitelistStore,
+    nip29,
     wsPaths,
     authWindowSeconds: config.authWindowSeconds,
     maxConnections: config.maxConnections,
@@ -133,14 +165,19 @@ export function createRelayModule(config: RelayModuleConfig): RelayModule {
     limits,
   });
 
+  const configuredNip11Pubkey = config.nip11?.pubkey?.trim();
   const nip11Handler = createNip11Handler({
     ...config.nip11,
+    pubkey: configuredNip11Pubkey || nip29.relayPubkey,
     limits,
     paths: wsPaths,
   });
 
   return {
     relay,
+    nip29,
+    relayPubkey: nip29.relayPubkey,
+    adminPubkeys: nip29.adminPubkeys,
     eventStore,
     whitelistStore,
     nip11Handler,

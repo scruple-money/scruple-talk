@@ -26,6 +26,10 @@ export interface PaymentRouterOptions {
   blossomUrl?: string;
   /** Maximum accepted Blossom upload size in bytes. */
   blossomUploadMaxBytes?: number;
+  /** Normalized 64-char lowercase hex pubkeys of relay admins. */
+  adminPubkeys?: readonly string[];
+  /** Relay's 64-char lowercase hex signing pubkey for NIP-29 39000–39003 events. */
+  relayPubkey?: string;
   invoiceRateLimit?: {
     maxRequests: number;
     windowMs: number;
@@ -181,6 +185,8 @@ export function createPaymentRouter(options: PaymentRouterOptions): HttpHandler 
     blossomUrl: options.blossomUrl ?? '',
     blossomUploadMaxBytes: options.blossomUploadMaxBytes ?? 0,
     ecash: service.getEcashConfig(),
+    adminPubkeys: options.adminPubkeys ? [...options.adminPubkeys] : [],
+    relayPubkey: options.relayPubkey ?? '',
   };
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {

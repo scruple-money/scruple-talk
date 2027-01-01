@@ -2,7 +2,7 @@ import { createServer, type Server as HttpServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from '@scruple-talk/shared/db';
-import { DEFAULT_MIN_PAYMENT_GRAINS_NUMBER } from '@scruple-talk/shared';
+import { DEFAULT_MIN_PAYMENT_GRAINS_NUMBER, normalizePubkey } from '@scruple-talk/shared';
 import { createRelayModule, type RelayModule, type RelayModuleConfig } from './index.js';
 
 export interface StandaloneRelayOptions {
@@ -110,10 +110,27 @@ if (isDirectExecution()) {
   const port = Number.parseInt(process.env.PORT ?? '3001', 10);
   const databasePath = process.env.DATABASE_PATH ?? './data/scruple-talk.sqlite';
   const relayPublicUrl = process.env.RELAY_PUBLIC_URL ?? `ws://localhost:${port}`;
-  const seedPubkeys = (process.env.WHITELIST_SEED_PUBKEYS ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const parseList = (raw?: string): string[] =>
+    (raw ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const adminPubkeys = Array.from(
+    new Set(
+      [...parseList(process.env.ADMIN_NPUBS), ...parseList(process.env.ADMIN_PUBKEYS)]
+        .map((pk) => normalizePubkey(pk))
+        .filter((pk): pk is string => Boolean(pk)),
+    ),
+  );
+  const seedPubkeys = Array.from(
+    new Set([
+      ...parseList(process.env.WHITELIST_SEED_PUBKEYS),
+      ...parseList(process.env.WHITELIST_SEED_NPUBS),
+      ...adminPubkeys,
+    ]),
+  );
+  const relaySecretKey = process.env.RELAY_SECRET_KEY?.trim() || undefined;
   const authWindowSeconds = Number.parseInt(process.env.AUTH_WINDOW_SECONDS ?? '600', 10);
   const admissionFeeGrains = Number.parseInt(
     process.env.SCRUPLE_MIN_PAYMENT_GRAINS ?? String(DEFAULT_MIN_PAYMENT_GRAINS_NUMBER),
@@ -128,6 +145,8 @@ if (isDirectExecution()) {
     seedPubkeys,
     relayConfig: {
       authWindowSeconds: Number.isFinite(authWindowSeconds) ? authWindowSeconds : 600,
+      adminPubkeys,
+      relaySecretKey,
       nip11: {
         name: process.env.RELAY_NAME,
         description: process.env.RELAY_DESCRIPTION,

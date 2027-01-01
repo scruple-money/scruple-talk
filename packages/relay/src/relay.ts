@@ -3,6 +3,7 @@ import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import {
+  isNip29MetadataKind,
   NOSTR_KINDS,
   type NostrEvent,
   type NostrFilter,
@@ -10,6 +11,7 @@ import {
 } from '@scruple-talk/shared';
 import { matchesAnyFilter, validateFilter } from './filters.js';
 import { DEFAULT_RELAY_LIMITS, type RelayLimits } from './nip11.js';
+import { FORGED_GROUP_METADATA_MESSAGE, Nip29Manager } from './nip29.js';
 import {
   DEFAULT_AUTH_WINDOW_SECONDS,
   generateAuthChallenge,
@@ -45,6 +47,9 @@ export interface NostrRelayOptions {
   additionalAllowedRelayUrls?: readonly string[];
   eventStore: SQLiteEventStore;
   whitelistStore: WhitelistStore;
+  nip29?: Nip29Manager;
+  relaySecretKey?: Uint8Array | string;
+  adminPubkeys?: readonly string[];
   wsPaths?: readonly string[];
   authWindowSeconds?: number;
   maxConnections?: number;
@@ -136,6 +141,7 @@ export class NostrRelay {
   private readonly additionalAllowedRelayUrls: readonly string[];
   private readonly eventStore: SQLiteEventStore;
   private readonly whitelistStore: WhitelistStore;
+  private readonly nip29: Nip29Manager;
   private readonly wsPaths: Set<string>;
   private readonly authWindowSeconds: number;
   private readonly maxConnections: number;
@@ -150,6 +156,14 @@ export class NostrRelay {
     this.additionalAllowedRelayUrls = options.additionalAllowedRelayUrls ?? [];
     this.eventStore = options.eventStore;
     this.whitelistStore = options.whitelistStore;
+    this.nip29 =
+      options.nip29 ??
+      new Nip29Manager({
+        db: options.eventStore.db,
+        eventStore: options.eventStore,
+        relaySecretKey: options.relaySecretKey,
+        adminPubkeys: options.adminPubkeys,
+      });
     this.wsPaths = new Set(
       (options.wsPaths ?? ['/', '/ws']).map((p) => {
         const trimmed = p.replace(/\/+$/, '');
@@ -175,6 +189,18 @@ export class NostrRelay {
       }, pingIntervalMs);
       this.pingTimer.unref();
     }
+  }
+
+  get relayPubkey(): string {
+    return this.nip29.relayPubkey;
+  }
+
+  get adminPubkeys(): readonly string[] {
+    return this.nip29.adminPubkeys;
+  }
+
+  get nip29Manager(): Nip29Manager {
+    return this.nip29;
   }
 
   get connectionCount(): number {
@@ -369,15 +395,28 @@ export class NostrRelay {
       validatedFilters.push(check.filter);
     }
 
-    // 5. Query stored events (scoping gift-wrap filters & enforcing recipient isolation), stream EVENT frames, then EOSE
+    // 5. Query stored events (enforcing gift-wrap & NIP-29 visibility isolation BEFORE limit), stream EVENT frames, then EOSE
     const scopedFilters = scopeGiftWrapFiltersForConnection(validatedFilters, conn.authedPubkeys);
-    const storedRows = this.eventStore.queryRawEvents(scopedFilters, this.limits.max_limit);
+    const storedRows = this.eventStore.queryRawEventsFiltered(
+      scopedFilters,
+      (row) => {
+        if (row.kind === NOSTR_KINDS.GIFT_WRAP) {
+          const ev = JSON.parse(row.raw_json) as NostrEvent;
+          return canConnectionReceiveEvent(ev, conn.authedPubkeys);
+        }
+        if (this.nip29.needsVisibilityCheck(row.kind)) {
+          if (row.kind === NOSTR_KINDS.GROUP_CREATE_INVITE) {
+            return this.nip29.hasAnyAdmin(conn.authedPubkeys);
+          }
+          const ev = JSON.parse(row.raw_json) as NostrEvent;
+          return this.nip29.canReceiveEvent(ev, conn.authedPubkeys);
+        }
+        return true;
+      },
+      this.limits.max_limit,
+    );
     const encodedSubId = JSON.stringify(subId);
     for (const row of storedRows) {
-      if (row.kind === NOSTR_KINDS.GIFT_WRAP) {
-        const ev = JSON.parse(row.raw_json) as NostrEvent;
-        if (!canConnectionReceiveEvent(ev, conn.authedPubkeys)) continue;
-      }
       this.sendRaw(conn, `["EVENT",${encodedSubId},${row.raw_json}]`);
     }
     this.sendJson(conn, ['EOSE', subId]);
@@ -451,6 +490,12 @@ export class NostrRelay {
       return;
     }
 
+    // 3b. Block client-forged NIP-29 relay-managed metadata events (39000–39003)
+    if (isNip29MetadataKind(rawEvent.kind)) {
+      this.sendJson(conn, ['OK', rawEvent.id, false, FORGED_GROUP_METADATA_MESSAGE]);
+      return;
+    }
+
     // 4 & 5. Mandatory NIP-70 protected tag + author-only publishing gate
     const nip70 = validateNip70Event(rawEvent, conn.authedPubkeys, (pk) =>
       this.whitelistStore.isWhitelisted(pk),
@@ -472,6 +517,21 @@ export class NostrRelay {
       rawEvent.created_at < MIN_EVENT_CREATED_AT
     ) {
       this.sendJson(conn, ['OK', rawEvent.id, false, 'invalid: created_at out of allowed range']);
+      return;
+    }
+
+    // 6b. NIP-29 relay-managed groups validation & moderation engine
+    const nip29Result = this.nip29.processEvent(rawEvent);
+    if (nip29Result.handled) {
+      this.sendJson(conn, ['OK', rawEvent.id, nip29Result.ok, nip29Result.message]);
+      if (nip29Result.ok) {
+        for (const item of nip29Result.broadcasts) {
+          this.broadcastEvent(item.event, {
+            extraAllowedPubkeys: item.extraAllowedPubkeys,
+            onlyPubkeys: item.onlyPubkeys,
+          });
+        }
+      }
       return;
     }
 
@@ -500,14 +560,33 @@ export class NostrRelay {
 
   /**
    * Fan out an accepted event ONLY to currently-authenticated AND currently-whitelisted
-   * subscribers whose active subscription filters match the event.
+   * subscribers whose active subscription filters match the event and pass visibility checks.
    */
-  private broadcastEvent(event: NostrEvent): void {
+  private broadcastEvent(
+    event: NostrEvent,
+    options?: {
+      extraAllowedPubkeys?: ReadonlySet<string>;
+      onlyPubkeys?: ReadonlySet<string>;
+    },
+  ): void {
     for (const conn of this.connections.values()) {
       if (conn.ws.readyState !== WebSocket.OPEN) continue;
       if (conn.authedPubkeys.size === 0 || conn.subscriptions.size === 0) continue;
       if (!this.whitelistStore.hasAnyWhitelisted(conn.authedPubkeys)) continue;
+      if (options?.onlyPubkeys) {
+        let allowedRecipient = false;
+        for (const pk of conn.authedPubkeys) {
+          if (options.onlyPubkeys.has(pk)) {
+            allowedRecipient = true;
+            break;
+          }
+        }
+        if (!allowedRecipient) continue;
+      }
       if (!canConnectionReceiveEvent(event, conn.authedPubkeys)) continue;
+      if (!this.nip29.canReceiveEvent(event, conn.authedPubkeys, options?.extraAllowedPubkeys)) {
+        continue;
+      }
 
       for (const [subId, filters] of conn.subscriptions.entries()) {
         if (matchesAnyFilter(event, filters)) {

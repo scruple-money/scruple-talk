@@ -712,7 +712,7 @@ describe('@scruple-talk/relay — Exclusive Paid Nostr Relay', () => {
       };
 
       expect(doc.name).toBe('Scruple Talk');
-      expect(doc.supported_nips).toEqual([1, 9, 11, 17, 22, 25, 42, 59, 70]);
+      expect(doc.supported_nips).toEqual([1, 9, 11, 17, 22, 25, 29, 42, 59, 70]);
       expect(doc.limitation.auth_required).toBe(true);
       expect(doc.limitation.payment_required).toBe(true);
       expect(doc.limitation.restricted_writes).toBe(true);

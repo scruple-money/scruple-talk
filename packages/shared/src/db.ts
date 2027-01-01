@@ -128,6 +128,59 @@ CREATE TABLE IF NOT EXISTS server_kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS nip29_groups (
+  group_id      TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  about         TEXT NOT NULL DEFAULT '',
+  picture       TEXT NOT NULL DEFAULT '',
+  is_private    INTEGER NOT NULL DEFAULT 0,
+  is_closed     INTEGER NOT NULL DEFAULT 0,
+  is_restricted INTEGER NOT NULL DEFAULT 0,
+  is_hidden     INTEGER NOT NULL DEFAULT 0,
+  created_by    TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  deleted_at    INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_nip29_groups_deleted_at
+  ON nip29_groups(deleted_at);
+
+CREATE TABLE IF NOT EXISTS nip29_group_members (
+  group_id   TEXT NOT NULL REFERENCES nip29_groups(group_id) ON DELETE CASCADE,
+  pubkey     TEXT NOT NULL,
+  roles_json TEXT NOT NULL DEFAULT '[]',
+  added_by   TEXT NOT NULL,
+  added_at   INTEGER NOT NULL,
+  PRIMARY KEY (group_id, pubkey)
+);
+
+CREATE INDEX IF NOT EXISTS idx_nip29_group_members_pubkey
+  ON nip29_group_members(pubkey);
+
+CREATE TABLE IF NOT EXISTS nip29_group_bans (
+  group_id  TEXT NOT NULL REFERENCES nip29_groups(group_id) ON DELETE CASCADE,
+  pubkey    TEXT NOT NULL,
+  reason    TEXT NOT NULL DEFAULT '',
+  banned_by TEXT NOT NULL,
+  banned_at INTEGER NOT NULL,
+  PRIMARY KEY (group_id, pubkey)
+);
+
+CREATE INDEX IF NOT EXISTS idx_nip29_group_bans_pubkey
+  ON nip29_group_bans(pubkey);
+
+CREATE TABLE IF NOT EXISTS nip29_group_invites (
+  group_id   TEXT NOT NULL REFERENCES nip29_groups(group_id) ON DELETE CASCADE,
+  code       TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  max_uses   INTEGER,
+  uses       INTEGER NOT NULL DEFAULT 0,
+  revoked    INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (group_id, code)
+);
 `;
 
 export function runMigrations(db: DatabaseSync): void {

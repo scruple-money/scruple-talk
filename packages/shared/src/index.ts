@@ -9,3 +9,4 @@ export * from './payment.js';
 export * from './api.js';
 export * from './analytics.js';
 export * from './trade.js';
+export * from './nip29.js';

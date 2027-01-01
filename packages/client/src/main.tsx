@@ -15,6 +15,7 @@ import './styles/tokens.css';
 import './styles/global.css';
 import './styles/forum.css';
 import './styles/messages.css';
+import './styles/chatrooms.css';
 import './styles/trade.css';
 import './styles/nostr.css';
 

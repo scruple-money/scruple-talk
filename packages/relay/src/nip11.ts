@@ -25,7 +25,7 @@ export const DEFAULT_RELAY_LIMITS: Readonly<RelayLimits> = {
   max_content_length: 32768,
 };
 
-export const SUPPORTED_NIPS: readonly number[] = [1, 9, 11, 17, 22, 25, 42, 59, 70];
+export const SUPPORTED_NIPS: readonly number[] = [1, 9, 11, 17, 22, 25, 29, 42, 59, 70];
 
 export interface Nip11FeeEntry {
   amount: number;
