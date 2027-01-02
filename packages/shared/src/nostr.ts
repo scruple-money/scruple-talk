@@ -39,9 +39,11 @@ export const PROTECTED_TAG: readonly [string] = ['-'] as const;
 
 export const DEFAULT_PROFILE_RELAYS: readonly string[] = [
   'wss://purplepag.es',
+  'wss://relay.primal.net',
   'wss://relay.damus.io',
-  'wss://nos.lol',
-  'wss://relay.nostr.band',
+  'wss://relay.ditto.pub',
+  'wss://relay.nos.social',
+  'wss://indexer.coracle.social',
 ];
 
 export interface NostrEvent {

@@ -291,4 +291,31 @@ describe('MessagesPage layout & internal scroll', () => {
     expect(css).toContain('.dm-thread-peer {\n    order: 2;\n    width: 100%;');
     expect(css).toContain('.dm-thread-head .dm-relay-badge {\n    display: none;');
   });
+
+  it('uses container queries and anti-squash flex rules so split-screen/narrow containers never crush DMs into a 1-char column', () => {
+    const css = fs.readFileSync(
+      path.resolve(__dirname, '../src/styles/messages.css'),
+      'utf8',
+    );
+
+    // Container query on .dm-page scoped above 640px so mobile fixed emoji popover stays viewport-relative
+    expect(css).toContain('container-type: inline-size;');
+    expect(css).toContain('container-name: dm-page;');
+    expect(css).toContain('@container dm-page (max-width: 780px)');
+    expect(css).toContain('@container dm-page (max-width: 520px)');
+
+    // Peer identity truncates cleanly with ellipsis instead of wrapping letter-by-letter vertically
+    const peerNameBlock = css.match(/\.dm-thread-peer-name\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(peerNameBlock).toContain('text-overflow: ellipsis');
+    expect(peerNameBlock).toContain('white-space: nowrap');
+    expect(peerNameBlock).not.toContain('overflow-wrap: anywhere');
+
+    const peerHandleBlock = css.match(/\.dm-thread-peer-handle\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(peerHandleBlock).toContain('text-overflow: ellipsis');
+    expect(peerHandleBlock).toContain('white-space: nowrap');
+
+    // Composer footer wraps cleanly so keyboard hints cannot collide with the relay encryption status
+    const hintBlock = css.match(/\.dm-composer-hint\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(hintBlock).toContain('flex-wrap: wrap');
+  });
 });
