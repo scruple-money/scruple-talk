@@ -32,6 +32,7 @@ import {
   type HttpHandler,
 } from '@scruple-talk/shared';
 import { openDatabase, type DatabaseSync } from '@scruple-talk/shared/db';
+import { CommunityAdsStore, createCommunityAdsHttpHandler } from './ads.js';
 import { AnalyticsService, createAnalyticsHttpHandler } from './analytics.js';
 import { AuthSessionService } from './auth-session.js';
 import {
@@ -57,6 +58,13 @@ import {
   type NostrIndexerStreamEvent,
 } from './nostr-indexer.js';
 
+export {
+  COMMUNITY_ADS_SETTINGS_KV_KEY,
+  CommunityAdValidationError,
+  CommunityAdsStore,
+  createCommunityAdsHttpHandler,
+  type CommunityAdsHttpHandlerOptions,
+} from './ads.js';
 export {
   AnalyticsService,
   createAnalyticsHttpHandler,
@@ -410,6 +418,7 @@ export interface ScrupleTalkServerInstance {
   payment: PaymentModule;
   relay: RelayModule;
   blossom: BlossomModule | null;
+  ads: CommunityAdsStore;
   analytics: AnalyticsService;
   authSession: AuthSessionService;
   linkPreview: LinkPreviewService;
@@ -685,6 +694,13 @@ export async function createScrupleTalkServer(
     analytics,
   });
 
+  const ads = new CommunityAdsStore(db);
+  const adsHttpHandler = createCommunityAdsHttpHandler({
+    store: ads,
+    authSession,
+    adminPubkeys,
+  });
+
   const linkPreview = new LinkPreviewService(options.linkPreviewOptions);
   const linkPreviewHttpHandler = createLinkPreviewHttpHandler({
     service: linkPreview,
@@ -719,6 +735,10 @@ export async function createScrupleTalkServer(
     }
     // (b) Auth session & whitelisted Analytics REST API (`/api/auth/*`, `/api/analytics/*`)
     if (await analyticsHttpHandler(req, res)) {
+      return;
+    }
+    // (b2) Community project ads REST API (`/api/ads/*`, admin-only `/api/admin/ads/*`)
+    if (await adsHttpHandler(req, res)) {
       return;
     }
     // (c) Public URL metadata preview API (`/api/link-preview`)
@@ -782,6 +802,7 @@ export async function createScrupleTalkServer(
     payment,
     relay,
     blossom,
+    ads,
     analytics,
     authSession,
     linkPreview,

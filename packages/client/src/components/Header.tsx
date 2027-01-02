@@ -4,6 +4,7 @@ import { copyToClipboard } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
 import { useAuth } from '../state/AuthContext';
 import { useOptionalChatrooms } from '../state/ChatroomsContext';
+import { useOptionalConfig } from '../state/ConfigContext';
 import { useMessages } from '../state/MessagesContext';
 import { usePreferences } from '../state/PreferencesContext';
 import { useRelay } from '../state/RelayContext';
@@ -33,8 +34,14 @@ export const Header: React.FC<HeaderProps> = ({
   const { connectionState, isWhitelistedConnected, isRestricted, reconnect } = useRelay();
   const { totalUnreadDms } = useMessages();
   const chatrooms = useOptionalChatrooms();
+  const configCtx = useOptionalConfig();
   const totalUnreadChatrooms = chatrooms?.totalUnreadChatrooms ?? 0;
-  const isAdmin = chatrooms?.isAdmin ?? false;
+  const isAdmin =
+    chatrooms?.isAdmin ??
+    Boolean(
+      pubkey &&
+        configCtx?.config.adminPubkeys?.some((pk) => pk.toLowerCase() === pubkey.toLowerCase()),
+    );
   const trade = useOptionalTrade();
   const tradeActionCount = trade?.actionNeededCount ?? 0;
   const { nextTheme, cycleTheme } = useTheme();
@@ -117,6 +124,8 @@ export const Header: React.FC<HeaderProps> = ({
     currentPath === '/nostr' || currentPath.startsWith('/nostr/');
   const isMessagesActive =
     currentPath === '/messages' || currentPath.startsWith('/messages/');
+  const isAdminActive =
+    currentPath === '/admin' || currentPath.startsWith('/admin/');
 
   return (
     <>
@@ -299,6 +308,31 @@ export const Header: React.FC<HeaderProps> = ({
         </nav>
 
         <div className="header-actions">
+          {isLoggedIn && isAdmin && (
+            <a
+              href="/admin"
+              className={`header-admin-nav-btn ${isAdminActive ? 'active' : ''}`}
+              data-testid="header-admin-console-link"
+              title="Open Admin Console (Community Ads)"
+              onClick={(e) => navClick(e, '/admin')}
+            >
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="square"
+                strokeLinejoin="miter"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="3.5" />
+                <path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12" />
+              </svg>
+              ADMIN
+            </a>
+          )}
           {isLoggedIn && isWhitelistedConnected && <OnlineUsersMenu onNavigate={onNavigate} />}
           {isLoggedIn && <NotificationsMenu onNavigate={onNavigate} />}
           {!pubkey || !npub ? (
@@ -480,6 +514,20 @@ export const Header: React.FC<HeaderProps> = ({
                     </div>
                   </div>
 
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      className="profile-dropdown-item"
+                      data-testid="dropdown-admin-console"
+                      onClick={() => {
+                        setDropdownOpen(false);
+                        onNavigate('/admin');
+                      }}
+                    >
+                      <span>ADMIN CONSOLE · ADS</span>
+                      <span>→</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="profile-dropdown-item"
@@ -663,6 +711,17 @@ export const Header: React.FC<HeaderProps> = ({
                     </span>
                   )}
                 </span>
+              </a>
+            )}
+            {isLoggedIn && isAdmin && (
+              <a
+                href="/admin"
+                className="mobile-nav-link"
+                data-testid="mobile-nav-admin-link"
+                onClick={(e) => navClick(e, '/admin')}
+              >
+                <span className="idx">AD</span>
+                <span className="label">Admin Console · Ads</span>
               </a>
             )}
             {showAdmissionLink && (

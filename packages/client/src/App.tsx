@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
 import { ChatroomAdminModal } from './components/ChatroomAdminModal';
 import { ChatroomsSidebar } from './components/ChatroomsSidebar';
+import { CommunityAdBanner } from './components/CommunityAdBanner';
 import { CreateChatroomModal } from './components/CreateChatroomModal';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { NewTopicModal } from './components/NewTopicModal';
 import { PreferencesModal } from './components/PreferencesModal';
+import { AdminPage } from './pages/AdminPage';
 import { CategoryPage } from './pages/CategoryPage';
 import { ChatroomPage } from './pages/ChatroomPage';
 import { ForumIndexPage } from './pages/ForumIndexPage';
@@ -20,6 +22,7 @@ import { PaywallPage } from './pages/PaywallPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { TopicPage } from './pages/TopicPage';
 import { TradePage } from './pages/TradePage';
+import { AdsProvider } from './state/AdsContext';
 import { AuthProvider } from './state/AuthContext';
 import { ChatroomsProvider, useChatrooms } from './state/ChatroomsContext';
 import { ConfigProvider } from './state/ConfigContext';
@@ -100,6 +103,10 @@ const AppShell: React.FC = () => {
         />
 
         <div className="app-content-column">
+          {route.view !== 'admin' && route.view !== 'chat' && (
+            <CommunityAdBanner onNavigate={navigate} />
+          )}
+
           <main id="main-content" className="app-main">
             {route.view === 'index' && (
               <ForumIndexPage
@@ -204,6 +211,13 @@ const AppShell: React.FC = () => {
             )}
 
             {route.view === 'access' && <PaywallPage onNavigate={navigate} />}
+
+            {route.view === 'admin' && (
+              <AdminPage
+                onNavigate={navigate}
+                onOpenAuth={() => setAuthModalOpen(true)}
+              />
+            )}
           </main>
 
           <Footer onNavigate={navigate} />
@@ -256,21 +270,23 @@ export const App: React.FC = () => (
   <ThemeProvider>
     <PreferencesProvider>
       <ConfigProvider>
-        <AuthProvider>
-          <RelayProvider>
-            <ForumProvider>
-              <ChatroomsProvider>
-                <MessagesProvider>
-                  <TradeProvider>
-                    <NotificationsProvider>
-                      <AppShell />
-                    </NotificationsProvider>
-                  </TradeProvider>
-                </MessagesProvider>
-              </ChatroomsProvider>
-            </ForumProvider>
-          </RelayProvider>
-        </AuthProvider>
+        <AdsProvider>
+          <AuthProvider>
+            <RelayProvider>
+              <ForumProvider>
+                <ChatroomsProvider>
+                  <MessagesProvider>
+                    <TradeProvider>
+                      <NotificationsProvider>
+                        <AppShell />
+                      </NotificationsProvider>
+                    </TradeProvider>
+                  </MessagesProvider>
+                </ChatroomsProvider>
+              </ForumProvider>
+            </RelayProvider>
+          </AuthProvider>
+        </AdsProvider>
       </ConfigProvider>
     </PreferencesProvider>
   </ThemeProvider>

@@ -11,7 +11,8 @@ export type RouteMatch =
   | { view: 'topic'; topicId: string; targetPostId?: string }
   | { view: 'profile'; pubkeyParam: string }
   | { view: 'messages'; peerPubkeyParam?: string }
-  | { view: 'chat'; groupId?: string; inviteCode?: string };
+  | { view: 'chat'; groupId?: string; inviteCode?: string }
+  | { view: 'admin' };
 
 export interface NavigateOptions {
   replace?: boolean;
@@ -120,6 +121,7 @@ export function matchRoute(locationStr: string): RouteMatch {
     return { view: 'nostr-profile', pubkeyParam: safeDecode(nostrProfileMatch[1]) };
   }
   if (clean === '/access' || clean === '/pay') return { view: 'access' };
+  if (clean === '/admin' || clean.startsWith('/admin/')) return { view: 'admin' };
 
   if (clean === '/trade' || clean.startsWith('/trade/')) {
     const params = new URLSearchParams(rawQuery);

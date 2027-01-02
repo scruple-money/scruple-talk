@@ -18,6 +18,7 @@ import './styles/messages.css';
 import './styles/chatrooms.css';
 import './styles/trade.css';
 import './styles/nostr.css';
+import './styles/ads.css';
 
 import { App } from './App';
 

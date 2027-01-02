@@ -181,6 +181,29 @@ CREATE TABLE IF NOT EXISTS nip29_group_invites (
   revoked    INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (group_id, code)
 );
+
+CREATE TABLE IF NOT EXISTS community_ads (
+  id          TEXT PRIMARY KEY,
+  title       TEXT NOT NULL,
+  tagline     TEXT NOT NULL DEFAULT '',
+  badge       TEXT NOT NULL DEFAULT 'COMMUNITY',
+  target_url  TEXT NOT NULL,
+  image_url   TEXT NOT NULL DEFAULT '',
+  layout      TEXT NOT NULL DEFAULT 'card' CHECK (layout IN ('card', 'banner')),
+  active      INTEGER NOT NULL DEFAULT 1,
+  weight      INTEGER NOT NULL DEFAULT 1,
+  sort_order  INTEGER NOT NULL DEFAULT 0,
+  starts_at   INTEGER,
+  ends_at     INTEGER,
+  impressions INTEGER NOT NULL DEFAULT 0,
+  clicks      INTEGER NOT NULL DEFAULT 0,
+  created_by  TEXT NOT NULL,
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_community_ads_active_order
+  ON community_ads(active, sort_order ASC, created_at DESC);
 `;
 
 export function runMigrations(db: DatabaseSync): void {
