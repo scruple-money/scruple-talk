@@ -5,6 +5,13 @@
   flex-direction: column;
 }
 
+@media (min-width: 641px) {
+  .dm-page {
+    container-type: inline-size;
+    container-name: dm-page;
+  }
+}
+
 .dm-masthead {
   display: flex;
   align-items: flex-end;
@@ -53,7 +60,7 @@
 /* Two-pane archival ledger layout */
 .dm-shell {
   display: grid;
-  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  grid-template-columns: clamp(230px, 30%, 320px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   height: 74vh;
   min-height: 540px;
@@ -304,7 +311,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.85rem;
+  flex-wrap: wrap;
+  gap: 0.65rem 0.85rem;
   padding: 0.78rem 1.15rem;
   border-bottom: 1px solid var(--line-strong);
   background: var(--surface-zebra);
@@ -322,7 +330,7 @@
 
 .dm-thread-peer {
   order: 1;
-  flex: 1 1 auto;
+  flex: 1 1 180px;
   display: flex;
   align-items: center;
   gap: 0.7rem;
@@ -340,7 +348,9 @@
   font-weight: 600;
   color: var(--ink);
   line-height: 1.25;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dm-thread-peer-handle {
@@ -349,7 +359,9 @@
   color: var(--muted);
   margin-top: 0.12rem;
   line-height: 1.35;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dm-thread-head-actions {
@@ -678,7 +690,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.75rem;
   font-family: var(--mono);
   font-size: 0.58rem;
   letter-spacing: 0.08em;
@@ -690,6 +703,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
+  flex: 1 1 200px;
   min-width: 0;
 }
 
@@ -697,6 +711,91 @@
   white-space: nowrap;
   flex-shrink: 0;
   opacity: 0.8;
+}
+
+/* Switch to single-pane when the Messages container itself is narrow
+   (e.g. desktop 50/50 split with the Chatrooms sidebar or mid-width windows) */
+@container dm-page (max-width: 780px) {
+  .dm-shell {
+    grid-template-columns: 1fr;
+    height: auto;
+    max-height: none;
+    min-height: 480px;
+  }
+
+  .dm-sidebar {
+    border-right: none;
+  }
+
+  .dm-shell:not(.dm-shell--thread-open) .dm-thread {
+    display: none;
+  }
+
+  .dm-shell.dm-shell--thread-open .dm-sidebar {
+    display: none;
+  }
+
+  .dm-shell.dm-shell--thread-open .dm-thread {
+    height: 74vh;
+    height: 74dvh;
+    min-height: 480px;
+    max-height: 74vh;
+    max-height: 74dvh;
+  }
+
+  .dm-thread-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.65rem;
+    padding: 0.75rem 0.9rem;
+  }
+
+  .dm-thread-head-bar {
+    order: 1;
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    padding-bottom: 0.6rem;
+    border-bottom: 1px dashed var(--line);
+  }
+
+  .dm-thread-peer {
+    order: 2;
+    flex: 0 0 auto;
+    width: 100%;
+    align-items: center;
+  }
+
+  .dm-mobile-back {
+    display: inline-flex;
+  }
+
+  .dm-bubble {
+    max-width: 90%;
+  }
+
+  .dm-composer-row {
+    gap: 0.45rem;
+  }
+
+  .dm-send-btn {
+    padding-inline: 0.95rem;
+  }
+
+  .dm-composer-kbd {
+    display: none;
+  }
+
+  .dm-emoji-anchor .emoji-popover {
+    right: 0;
+    max-width: calc(100cqi - 1.5rem);
+  }
+}
+
+@container dm-page (max-width: 520px) {
+  .dm-thread-head .dm-relay-badge {
+    display: none;
+  }
 }
 
 /* Responsive single-pane toggle on smaller viewports */
@@ -747,6 +846,7 @@
   .dm-thread-peer {
     order: 2;
     width: 100%;
+    flex: 0 0 auto;
     align-items: flex-start;
   }
 

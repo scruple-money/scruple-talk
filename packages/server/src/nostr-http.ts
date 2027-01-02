@@ -289,6 +289,41 @@ export function createNostrHttpHandler(options: NostrHttpHandlerOptions): HttpHa
       return true;
     }
 
+    // GET /api/nostr/profiles?pubkeys=pk1,pk2,... (fast SQLite-only batch lookup)
+    if (pathname === '/api/nostr/profiles' && isReadMethod) {
+      const rawParam = query.get('pubkeys') ?? '';
+      const rawList = rawParam
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+        .slice(0, 100);
+      const pubkeys: string[] = [];
+      const seen = new Set<string>();
+      for (const raw of rawList) {
+        const pk = normalizePubkey(raw);
+        if (pk && !seen.has(pk)) {
+          seen.add(pk);
+          pubkeys.push(pk);
+        }
+      }
+      const allProfiles = store.getProfilesMap(pubkeys);
+      const populated: Record<string, (typeof allProfiles)[string]> = {};
+      for (const [pk, profile] of Object.entries(allProfiles)) {
+        if (
+          profile.name ||
+          profile.displayName ||
+          profile.picture ||
+          profile.nip05 ||
+          profile.about ||
+          profile.lud16
+        ) {
+          populated[pk] = profile;
+        }
+      }
+      sendJson(res, 200, { profiles: populated }, 'public, max-age=30', headOnly);
+      return true;
+    }
+
     // GET /api/nostr/profile/:pubkey
     const profileMatch = pathname.match(/^\/api\/nostr\/profile\/([^/]+)$/);
     if (profileMatch && isReadMethod) {

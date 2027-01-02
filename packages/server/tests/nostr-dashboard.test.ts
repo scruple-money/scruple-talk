@@ -517,6 +517,19 @@ describe('Scruple Nostr Dashboard Store, Inbox-Aware Indexer & HTTP API', () => 
     ).json()) as NostrFeedResponseDTO;
     expect(tippedTabAfter.items.some((i) => i.eventId === offTopicNote.id)).toBe(true);
 
+    // Batch profile cache lookup returns populated profiles and omits unknown/empty pubkeys
+    const unknownPk = '9'.repeat(64);
+    const batchProfilesRes = await fetch(
+      `${server.httpUrl}/api/nostr/profiles?pubkeys=${alicePk},${unknownPk},not-a-pubkey`,
+    );
+    expect(batchProfilesRes.status).toBe(200);
+    const batchProfilesJson = (await batchProfilesRes.json()) as {
+      profiles: Record<string, { pubkey: string; displayName?: string | null; name?: string | null }>;
+    };
+    expect(batchProfilesJson.profiles[alicePk]).toBeDefined();
+    expect(batchProfilesJson.profiles[alicePk].name || batchProfilesJson.profiles[alicePk].displayName).toBeTruthy();
+    expect(batchProfilesJson.profiles[unknownPk]).toBeUndefined();
+
     // HEAD requests on read routes return 200 cleanly
     const headOverview = await fetch(`${server.httpUrl}/api/nostr/overview?period=24h`, {
       method: 'HEAD',
