@@ -26,11 +26,13 @@ export {
 } from './nip42.js';
 
 export {
+  isNip70ProtectedTagOptional,
   PROTECTED_AUTHOR_MISMATCH_MESSAGE,
   PROTECTED_AUTHOR_NOT_WHITELISTED_MESSAGE,
   PROTECTED_TAG_REQUIRED_MESSAGE,
   validateNip70Event,
   type Nip70ValidationResult,
+  type ValidateNip70Options,
 } from './nip70.js';
 
 export {

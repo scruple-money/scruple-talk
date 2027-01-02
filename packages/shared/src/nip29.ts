@@ -107,6 +107,23 @@ export function isNip29GroupScopedKind(kind: number): boolean {
 }
 
 /**
+ * Check whether an event (or unsigned template) is a NIP-29 chatroom event
+ * whose single-relay confinement is already implied by the NIP-29 spec:
+ * - `kind: 9` (`GROUP_CHAT_MESSAGE`)
+ * - `kind: 9000`–`9009` (group moderation)
+ * - `kind: 9021` / `9022` (group join / leave requests)
+ * - `kind: 39000`–`39003` (relay-managed group metadata)
+ * - `kind: 7` (`REACTION`) carrying an `h` tag
+ */
+export function isNip29ChatroomEvent(event: Pick<NostrEvent, 'kind' | 'tags'>): boolean {
+  if (isNip29GroupScopedKind(event.kind)) return true;
+  if (event.kind === NOSTR_KINDS.REACTION) {
+    return Array.isArray(event.tags) && event.tags.some((t) => Array.isArray(t) && t[0] === 'h');
+  }
+  return false;
+}
+
+/**
  * Extract the NIP-29 group ID tag value from an event:
  * - uses the `d` tag for relay metadata kinds (`39000`–`39003`)
  * - uses the `h` tag for all other kinds
@@ -466,15 +483,16 @@ function dedupeStrings(values: readonly string[]): string[] {
 }
 
 // ---------------------------------------------------------------------------
-// Unsigned Event Template Builders (all include NIP-70 ["-"] and ["h", groupId])
+// Unsigned Event Template Builders (all include ["h", groupId]; NIP-70 ["-"]
+// is omitted because single-relay scope is implied by the NIP-29 spec)
 // ---------------------------------------------------------------------------
 
-/** Build a NIP-70-protected NIP-29 `kind: 9` group chat message template. */
+/** Build a NIP-29 `kind: 9` group chat message template. */
 export function buildGroupChatMessageTemplate(
   input: GroupChatMessageInput,
 ): UnsignedEventTemplate {
   const groupId = assertValidGroupId(input.groupId);
-  const tags: string[][] = [['-'], ['h', groupId]];
+  const tags: string[][] = [['h', groupId]];
   const seenPTags = new Set<string>();
 
   const normalizedRelay = input.relayUrl
@@ -557,7 +575,7 @@ export function buildGroupChatMessageTemplate(
   };
 }
 
-/** Build a NIP-70-protected NIP-25 `kind: 7` reaction scoped to a NIP-29 group message. */
+/** Build a NIP-25 `kind: 7` reaction scoped to a NIP-29 group message. */
 export function buildGroupReactionTemplate(input: GroupReactionInput): UnsignedEventTemplate {
   const groupId = assertValidGroupId(input.groupId);
   const targetId = normalizeEventId(input.targetId);
@@ -574,7 +592,6 @@ export function buildGroupReactionTemplate(input: GroupReactionInput): UnsignedE
     kind: NOSTR_KINDS.REACTION,
     created_at: input.createdAt ?? Math.floor(Date.now() / 1000),
     tags: [
-      ['-'],
       ['h', groupId],
       eTag,
       ['p', targetAuthor],
@@ -584,10 +601,10 @@ export function buildGroupReactionTemplate(input: GroupReactionInput): UnsignedE
   };
 }
 
-/** Build a NIP-70-protected NIP-29 `kind: 9007` create-group moderation event template. */
+/** Build a NIP-29 `kind: 9007` create-group moderation event template. */
 export function buildGroupCreateTemplate(input: GroupCreateInput): UnsignedEventTemplate {
   const groupId = assertValidGroupId(input.groupId);
-  const tags: string[][] = [['-'], ['h', groupId]];
+  const tags: string[][] = [['h', groupId]];
   appendGroupMetadataTags(tags, input);
   return {
     kind: NOSTR_KINDS.GROUP_CREATE,
@@ -597,12 +614,12 @@ export function buildGroupCreateTemplate(input: GroupCreateInput): UnsignedEvent
   };
 }
 
-/** Build a NIP-70-protected NIP-29 `kind: 9002` edit-metadata moderation event template. */
+/** Build a NIP-29 `kind: 9002` edit-metadata moderation event template. */
 export function buildGroupEditMetadataTemplate(
   input: GroupEditMetadataInput,
 ): UnsignedEventTemplate {
   const groupId = assertValidGroupId(input.groupId);
-  const tags: string[][] = [['-'], ['h', groupId]];
+  const tags: string[][] = [['h', groupId]];
   appendGroupMetadataTags(tags, input);
   return {
     kind: NOSTR_KINDS.GROUP_EDIT_METADATA,
@@ -612,7 +629,7 @@ export function buildGroupEditMetadataTemplate(
   };
 }
 
-/** Build a NIP-70-protected NIP-29 `kind: 9000` put-user moderation event template. */
+/** Build a NIP-29 `kind: 9000` put-user moderation event template. */
 export function buildGroupPutUserTemplate(input: GroupPutUserInput): UnsignedEventTemplate {
   const groupId = assertValidGroupId(input.groupId);
   const targetPubkey = assertNormalizedPubkey(input.targetPubkey, 'targetPubkey');
@@ -620,16 +637,16 @@ export function buildGroupPutUserTemplate(input: GroupPutUserInput): UnsignedEve
   return {
     kind: NOSTR_KINDS.GROUP_PUT_USER,
     created_at: input.createdAt ?? Math.floor(Date.now() / 1000),
-    tags: [['-'], ['h', groupId], ['p', targetPubkey, ...roles]],
+    tags: [['h', groupId], ['p', targetPubkey, ...roles]],
     content: (input.reason ?? '').trim(),
   };
 }
 
-/** Build a NIP-70-protected NIP-29 `kind: 9001` remove-user moderation event template. */
+/** Build a NIP-29 `kind: 9001` remove-user moderation event template. */
 export function buildGroupRemoveUserTemplate(input: GroupRemoveUserInput): UnsignedEventTemplate {
   const groupId = assertValidGroupId(input.groupId);
   const targetPubkey = assertNormalizedPubkey(input.targetPubkey, 'targetPubkey');
-  const tags: string[][] = [['-'], ['h', groupId], ['p', targetPubkey]];
+  const tags: string[][] = [['h', groupId], ['p', targetPubkey]];
   if (input.ban === true) {
     tags.push(['ban']);
   }
@@ -641,7 +658,7 @@ export function buildGroupRemoveUserTemplate(input: GroupRemoveUserInput): Unsig
   };
 }
 
-/** Build a NIP-70-protected NIP-29 `kind: 9005` delete-event moderation event template. */
+/** Build a NIP-29 `kind: 9005` delete-event moderation event template. */
 export function buildGroupDeleteEventTemplate(input: GroupDeleteEventInput): UnsignedEventTemplate {
   const groupId = assertValidGroupId(input.groupId);
   const targetEventId = normalizeEventId(input.targetEventId);
@@ -651,23 +668,23 @@ export function buildGroupDeleteEventTemplate(input: GroupDeleteEventInput): Uns
   return {
     kind: NOSTR_KINDS.GROUP_DELETE_EVENT,
     created_at: input.createdAt ?? Math.floor(Date.now() / 1000),
-    tags: [['-'], ['h', groupId], ['e', targetEventId]],
+    tags: [['h', groupId], ['e', targetEventId]],
     content: (input.reason ?? '').trim(),
   };
 }
 
-/** Build a NIP-70-protected NIP-29 `kind: 9008` delete-group moderation event template. */
+/** Build a NIP-29 `kind: 9008` delete-group moderation event template. */
 export function buildGroupDeleteTemplate(input: GroupDeleteInput): UnsignedEventTemplate {
   const groupId = assertValidGroupId(input.groupId);
   return {
     kind: NOSTR_KINDS.GROUP_DELETE,
     created_at: input.createdAt ?? Math.floor(Date.now() / 1000),
-    tags: [['-'], ['h', groupId]],
+    tags: [['h', groupId]],
     content: (input.reason ?? '').trim(),
   };
 }
 
-/** Build a NIP-70-protected NIP-29 `kind: 9009` create-invite moderation event template. */
+/** Build a NIP-29 `kind: 9009` create-invite moderation event template. */
 export function buildGroupCreateInviteTemplate(
   input: GroupCreateInviteInput,
 ): UnsignedEventTemplate {
@@ -679,15 +696,15 @@ export function buildGroupCreateInviteTemplate(
   return {
     kind: NOSTR_KINDS.GROUP_CREATE_INVITE,
     created_at: input.createdAt ?? Math.floor(Date.now() / 1000),
-    tags: [['-'], ['h', groupId], ['code', code]],
+    tags: [['h', groupId], ['code', code]],
     content: '',
   };
 }
 
-/** Build a NIP-70-protected NIP-29 `kind: 9021` join-request event template. */
+/** Build a NIP-29 `kind: 9021` join-request event template. */
 export function buildGroupJoinRequestTemplate(input: GroupJoinRequestInput): UnsignedEventTemplate {
   const groupId = assertValidGroupId(input.groupId);
-  const tags: string[][] = [['-'], ['h', groupId]];
+  const tags: string[][] = [['h', groupId]];
   const code = input.code?.trim();
   if (code) {
     tags.push(['code', code]);
@@ -700,7 +717,7 @@ export function buildGroupJoinRequestTemplate(input: GroupJoinRequestInput): Uns
   };
 }
 
-/** Build a NIP-70-protected NIP-29 `kind: 9022` leave-request event template. */
+/** Build a NIP-29 `kind: 9022` leave-request event template. */
 export function buildGroupLeaveRequestTemplate(
   input: GroupLeaveRequestInput,
 ): UnsignedEventTemplate {
@@ -708,7 +725,7 @@ export function buildGroupLeaveRequestTemplate(
   return {
     kind: NOSTR_KINDS.GROUP_LEAVE_REQUEST,
     created_at: input.createdAt ?? Math.floor(Date.now() / 1000),
-    tags: [['-'], ['h', groupId]],
+    tags: [['h', groupId]],
     content: (input.reason ?? '').trim(),
   };
 }

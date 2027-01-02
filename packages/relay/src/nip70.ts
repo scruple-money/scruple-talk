@@ -1,5 +1,6 @@
 import {
   hasProtectedTag,
+  isNip29ChatroomEvent,
   NOSTR_KINDS,
   parseScashToken,
   type NostrEvent,
@@ -26,10 +27,33 @@ export type Nip70ValidationResult =
   | { ok: true }
   | { ok: false; message: string };
 
+export interface ValidateNip70Options {
+  /**
+   * When `true`, skip the mandatory NIP-70 `["-"]` tag check (e.g. NIP-09
+   * deletions targeting NIP-29 chatroom events). NIP-42 authenticated pubkey
+   * matching and whitelist enforcement STILL apply.
+   */
+  allowUnprotected?: boolean;
+}
+
+/**
+ * Returns `true` for NIP-29 chatroom events whose single-relay scope is already
+ * implied by the NIP-29 spec (`9`, `9000`–`9009`, `9021`, `9022`, `39000`–`39003`,
+ * and `kind: 7` reactions carrying an `h` tag), so the NIP-70 `["-"]` tag is optional.
+ */
+export function isNip70ProtectedTagOptional(
+  event: Pick<NostrEvent, 'tags'> & { kind?: number },
+): boolean {
+  if (typeof event.kind !== 'number') return false;
+  return isNip29ChatroomEvent({ kind: event.kind, tags: event.tags });
+}
+
 /**
  * Strict NIP-70 protected-event enforcement:
- * 1. Event MUST include an exact `["-"]` tag; otherwise rejected with
- *    `blocked: only protected events ("-" tag) are accepted`.
+ * 1. Event MUST include an exact `["-"]` tag — EXCEPT for NIP-29 chatroom events
+ *    (whose single-relay confinement is implied by the NIP-29 spec) or when
+ *    `options.allowUnprotected` is explicitly set (e.g. chatroom-scoped `kind: 5`
+ *    deletions); otherwise rejected with `blocked: only protected events ("-" tag) are accepted`.
  * 2. For NIP-59/NIP-17 gift wraps (`kind: 1059`), `event.pubkey` is a one-time
  *    ephemeral keypair, so author-pubkey matching is replaced by verifying:
  *    - At least one valid 64-char lowercase hex `["p", recipientPubkey]` tag is present.
@@ -41,7 +65,7 @@ export type Nip70ValidationResult =
  *    - At least one `["scash", token]` tag that passes strict SIP-0002 `parseScashToken` decoding.
  *    - Author-impersonation guard: if `event.pubkey` does not match an authenticated pubkey
  *      on the connection, `event.pubkey` MUST NOT belong to another whitelisted member.
- * 4. For all other event kinds:
+ * 4. For all other event kinds (including NIP-29 chatroom events):
  *    - `event.pubkey` MUST match an authenticated pubkey on the current connection.
  *    - If an `isAuthorWhitelisted` predicate is provided, `event.pubkey` itself MUST be whitelisted.
  */
@@ -49,8 +73,11 @@ export function validateNip70Event(
   event: Pick<NostrEvent, 'pubkey' | 'tags'> & { kind?: number },
   authedPubkeys: ReadonlySet<string> | string,
   isAuthorWhitelisted?: (pubkey: string) => boolean,
+  options?: ValidateNip70Options,
 ): Nip70ValidationResult {
-  if (!hasProtectedTag(event)) {
+  const requireProtectedTag =
+    !options?.allowUnprotected && !isNip70ProtectedTagOptional(event);
+  if (requireProtectedTag && !hasProtectedTag(event)) {
     return {
       ok: false,
       message: PROTECTED_TAG_REQUIRED_MESSAGE,

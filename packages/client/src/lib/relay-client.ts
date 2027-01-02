@@ -1,5 +1,6 @@
 import {
   buildAuthTemplate,
+  isNip29ChatroomEvent,
   normalizeRelayUrl,
   type NostrEvent,
   type NostrFilter,
@@ -325,12 +326,15 @@ export class ExclusiveRelayClient {
   }
 
   /**
-   * Automatically attaches NIP-70 `["-"]` tag, signs via active signer, sends `["EVENT", event]`,
-   * and waits for the relay `OK` response.
+   * Automatically attaches NIP-70 `["-"]` tag (except for NIP-29 chatroom events,
+   * whose single-relay scope is implied by the protocol spec), signs via active signer,
+   * sends `["EVENT", event]`, and waits for the relay `OK` response.
    */
   async publish(template: UnsignedEventTemplate, timeoutMs = 60_000): Promise<NostrEvent> {
     this.assertReadyToPublish();
-    const signed = await signProtectedEvent(this.signer!, template);
+    const signed = isNip29ChatroomEvent(template)
+      ? await this.signer!.signEvent(template)
+      : await signProtectedEvent(this.signer!, template);
     return this.publishSignedEvent(signed, timeoutMs);
   }
 

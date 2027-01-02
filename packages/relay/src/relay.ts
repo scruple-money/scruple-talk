@@ -3,7 +3,10 @@ import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import {
+  isNip29ChatroomEvent,
   isNip29MetadataKind,
+  isNip29ModerationKind,
+  isValidGroupId,
   NOSTR_KINDS,
   type NostrEvent,
   type NostrFilter,
@@ -24,6 +27,14 @@ import type { SQLiteEventStore } from './store.js';
 
 export const MIN_EVENT_CREATED_AT = 1577836800; // 2020-01-01T00:00:00Z
 export const MAX_FUTURE_DRIFT_SECONDS = 900; // 15 minutes
+
+const LOWER_HEX_64_RE = /^[0-9a-f]{64}$/;
+const CHATROOM_DELETABLE_K_VALUES = new Set<number>([
+  NOSTR_KINDS.GROUP_CHAT_MESSAGE,
+  NOSTR_KINDS.REACTION,
+  NOSTR_KINDS.GROUP_JOIN_REQUEST,
+  NOSTR_KINDS.GROUP_LEAVE_REQUEST,
+]);
 
 export const REQ_AUTH_REQUIRED_MESSAGE =
   'auth-required: authenticate via NIP-42 to read from this relay';
@@ -482,6 +493,63 @@ export class NostrRelay {
     conn.subscriptions.delete(subId);
   }
 
+  /**
+   * Returns `true` when a NIP-09 `kind: 5` deletion targets ONLY NIP-29 chatroom
+   * events (e.g. a user deleting their own `kind: 9` message or group `kind: 7`
+   * reaction from an external NIP-29 client that omits NIP-70 `["-"]`).
+   * Rejects exemption if any target in the store is a non-chatroom forum/trade
+   * event or if an `a` tag / non-chatroom `k` tag is present.
+   */
+  private isNip29ChatroomDeletion(event: NostrEvent): boolean {
+    if (event.kind !== NOSTR_KINDS.DELETION) return false;
+
+    const hasATag = event.tags.some((t) => Array.isArray(t) && t[0] === 'a');
+    if (hasATag) return false;
+
+    const kValues = event.tags
+      .filter((t) => Array.isArray(t) && t[0] === 'k' && typeof t[1] === 'string')
+      .map((t) => Number.parseInt(t[1].trim(), 10));
+    if (kValues.some((k) => !Number.isInteger(k) || !CHATROOM_DELETABLE_K_VALUES.has(k))) {
+      return false;
+    }
+
+    const targetIds: string[] = [];
+    for (const tag of event.tags) {
+      if (
+        Array.isArray(tag) &&
+        tag[0] === 'e' &&
+        typeof tag[1] === 'string' &&
+        LOWER_HEX_64_RE.test(tag[1])
+      ) {
+        targetIds.push(tag[1]);
+      }
+    }
+
+    let foundTargetCount = 0;
+    for (const targetId of targetIds) {
+      const target = this.eventStore.getEventById(targetId);
+      if (!target) continue;
+      foundTargetCount += 1;
+      const isUserChatroomTarget =
+        isNip29ChatroomEvent(target) &&
+        !isNip29ModerationKind(target.kind) &&
+        !isNip29MetadataKind(target.kind);
+      if (!isUserChatroomTarget) {
+        return false;
+      }
+    }
+
+    if (foundTargetCount > 0) {
+      return true;
+    }
+
+    const hasValidHTag = event.tags.some(
+      (t) => Array.isArray(t) && t[0] === 'h' && isValidGroupId(t[1]),
+    );
+    const hasGroupChatKTag = kValues.includes(NOSTR_KINDS.GROUP_CHAT_MESSAGE);
+    return targetIds.length > 0 && (hasValidHTag || hasGroupChatKTag);
+  }
+
   private handleEvent(conn: RelayConnectionState, rawEvent: unknown): void {
     const candidateId =
       rawEvent &&
@@ -549,9 +617,12 @@ export class NostrRelay {
       return;
     }
 
-    // 4 & 5. Mandatory NIP-70 protected tag + author-only publishing gate
-    const nip70 = validateNip70Event(rawEvent, conn.authedPubkeys, (pk) =>
-      this.whitelistStore.isWhitelisted(pk),
+    // 4 & 5. Mandatory NIP-70 protected tag (optional for NIP-29 chatroom events) + author-only publishing gate
+    const nip70 = validateNip70Event(
+      rawEvent,
+      conn.authedPubkeys,
+      (pk) => this.whitelistStore.isWhitelisted(pk),
+      { allowUnprotected: this.isNip29ChatroomDeletion(rawEvent) },
     );
     if (!nip70.ok) {
       this.sendJson(conn, ['OK', rawEvent.id, false, nip70.message]);

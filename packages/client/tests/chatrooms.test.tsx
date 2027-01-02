@@ -771,7 +771,7 @@ describe('NIP-29 Chatrooms routes, sidebar, admin-only gating, messaging & moder
     expect(quotePreview?.textContent).toContain('Alice Holder');
     expect(quotePreview?.textContent).toContain('Hitting 14 kH/s on Ryzen!');
 
-    // Click REPLY on msg2, type a message, and send -> emits kind: 9 with q + previous + h + ['-']
+    // Click REPLY on msg2, type a message, and send -> emits kind: 9 with q + previous + h (no NIP-70 ["-"])
     act(() => {
       (
         container.querySelector(`[data-testid="reply-msg-${msg2Id}"]`) as HTMLButtonElement
@@ -796,7 +796,7 @@ describe('NIP-29 Chatrooms routes, sidebar, admin-only gating, messaging & moder
     const sentMsg = publishedTemplates.find((t) => t.kind === NOSTR_KINDS.GROUP_CHAT_MESSAGE);
     expect(sentMsg).toBeDefined();
     expect(sentMsg?.content).toBe('Solid tuning!');
-    expect(sentMsg?.tags).toContainEqual(['-']);
+    expect(sentMsg?.tags).not.toContainEqual(['-']);
     expect(sentMsg?.tags).toContainEqual(['h', 'mining']);
     expect(sentMsg?.tags.some((t) => t[0] === 'q' && t[1] === msg2Id && t[3] === BOB_PK)).toBe(
       true,
@@ -814,7 +814,7 @@ describe('NIP-29 Chatrooms routes, sidebar, admin-only gating, messaging & moder
 
     const delEv = publishedTemplates.find((t) => t.kind === NOSTR_KINDS.GROUP_DELETE_EVENT);
     expect(delEv).toBeDefined();
-    expect(delEv?.tags).toContainEqual(['-']);
+    expect(delEv?.tags).not.toContainEqual(['-']);
     expect(delEv?.tags).toContainEqual(['h', 'mining']);
     expect(delEv?.tags).toContainEqual(['e', msg2Id]);
     expect(container.querySelector(`[data-testid="chat-msg-${msg2Id}"]`)).toBeNull();
@@ -880,7 +880,7 @@ describe('NIP-29 Chatrooms routes, sidebar, admin-only gating, messaging & moder
 
     const joinEv = publishedTemplates.find((t) => t.kind === NOSTR_KINDS.GROUP_JOIN_REQUEST);
     expect(joinEv).toBeDefined();
-    expect(joinEv?.tags).toContainEqual(['-']);
+    expect(joinEv?.tags).not.toContainEqual(['-']);
     expect(joinEv?.tags).toContainEqual(['h', 'vip']);
     expect(joinEv?.tags).toContainEqual(['code', 'xsl-invite77']);
   });

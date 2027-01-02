@@ -603,7 +603,7 @@ export class Nip29Manager {
       {
         kind,
         created_at: createdAt,
-        tags: [['-'], ['d', groupId], ...tags],
+        tags: [['d', groupId], ...tags],
         content,
       },
       this.secretKey,

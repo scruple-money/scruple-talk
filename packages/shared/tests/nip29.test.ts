@@ -19,6 +19,7 @@ import {
   buildGroupRemoveUserTemplate,
   extractGroupIdTag,
   hasProtectedTag,
+  isNip29ChatroomEvent,
   isNip29GroupScopedKind,
   isNip29MetadataKind,
   isNip29ModerationKind,
@@ -122,6 +123,19 @@ describe('NIP-29 Event Kinds & Classification Helpers', () => {
     for (const k of [0, 1, 5, 7, 11, 14, 1111, 8999, 9010, 9020, 9023, 38383, 39004, 9000.5]) {
       expect(isNip29GroupScopedKind(k)).toBe(false);
     }
+
+    // Chatroom event classifier includes group-scoped kinds + kind:7 with an h tag
+    expect(isNip29ChatroomEvent({ kind: 9, tags: [['h', 'lobby']] })).toBe(true);
+    expect(isNip29ChatroomEvent({ kind: 9007, tags: [['h', 'lobby']] })).toBe(true);
+    expect(isNip29ChatroomEvent({ kind: 9021, tags: [['h', 'lobby']] })).toBe(true);
+    expect(isNip29ChatroomEvent({ kind: 39000, tags: [['d', 'lobby']] })).toBe(true);
+    expect(isNip29ChatroomEvent({ kind: 7, tags: [['h', 'lobby'], ['e', 'a'.repeat(64)]] })).toBe(
+      true,
+    );
+    expect(isNip29ChatroomEvent({ kind: 7, tags: [['e', 'a'.repeat(64)]] })).toBe(false);
+    expect(isNip29ChatroomEvent({ kind: 11, tags: [['h', 'lobby']] })).toBe(false);
+    expect(isNip29ChatroomEvent({ kind: 1111, tags: [['h', 'lobby']] })).toBe(false);
+    expect(isNip29ChatroomEvent({ kind: 5, tags: [['h', 'lobby']] })).toBe(false);
   });
 });
 
@@ -178,8 +192,8 @@ describe('NIP-29 Group ID Validation, Slugification & Tag Extraction', () => {
   });
 });
 
-describe('NIP-29 Event Template Builders & NIP-70 Enforcement', () => {
-  it('builds NIP-70-protected kind:9 chat messages with replies, previous prefixes, mentions, and extraTags', () => {
+describe('NIP-29 Event Template Builders (single-relay spec; no NIP-70 ["-"] tag required)', () => {
+  it('builds kind:9 chat messages with replies, previous prefixes, mentions, and extraTags without ["-"]', () => {
     const replyId = 'ABCDEF1234567890'.repeat(4);
     const prev1 = '11223344' + 'a'.repeat(56);
     const prev2 = 'AABBCCDD' + 'b'.repeat(56);
@@ -204,9 +218,9 @@ describe('NIP-29 Event Template Builders & NIP-70 Enforcement', () => {
 
     expect(tpl.kind).toBe(NOSTR_KINDS.GROUP_CHAT_MESSAGE);
     expect(tpl.created_at).toBe(1700000001);
-    expect(hasProtectedTag(tpl)).toBe(true);
-    // Only one ["-"] and one ["h", "scruple-lobby"]
-    expect(tpl.tags.filter((t) => t[0] === '-')).toHaveLength(1);
+    expect(hasProtectedTag(tpl)).toBe(false);
+    // No ["-"] tag and only one ["h", "scruple-lobby"]
+    expect(tpl.tags.filter((t) => t[0] === '-')).toHaveLength(0);
     expect(tpl.tags.filter((t) => t[0] === 'h')).toEqual([['h', 'scruple-lobby']]);
     expect(tpl.tags).toContainEqual([
       'q',
@@ -233,7 +247,7 @@ describe('NIP-29 Event Template Builders & NIP-70 Enforcement', () => {
     expect(parsed!.mentionedPubkeys).toEqual([pkAlice, pkBob]);
   });
 
-  it('builds and parses NIP-70-protected kind:7 group reactions', () => {
+  it('builds and parses kind:7 group reactions without ["-"]', () => {
     const targetId = '1'.repeat(64);
     const tpl = buildGroupReactionTemplate({
       groupId: 'mining',
@@ -245,9 +259,8 @@ describe('NIP-29 Event Template Builders & NIP-70 Enforcement', () => {
     });
 
     expect(tpl.kind).toBe(NOSTR_KINDS.REACTION);
-    expect(hasProtectedTag(tpl)).toBe(true);
+    expect(hasProtectedTag(tpl)).toBe(false);
     expect(tpl.tags).toEqual([
-      ['-'],
       ['h', 'mining'],
       ['e', targetId, 'ws://localhost:3001'],
       ['p', pkBob],
@@ -289,9 +302,8 @@ describe('NIP-29 Event Template Builders & NIP-70 Enforcement', () => {
     });
 
     expect(createTpl.kind).toBe(NOSTR_KINDS.GROUP_CREATE);
-    expect(hasProtectedTag(createTpl)).toBe(true);
+    expect(hasProtectedTag(createTpl)).toBe(false);
     expect(createTpl.tags).toEqual([
-      ['-'],
       ['h', 'core-devs'],
       ['name', 'Core Devs'],
       ['about', 'Protocol engineering'],
@@ -325,9 +337,8 @@ describe('NIP-29 Event Template Builders & NIP-70 Enforcement', () => {
       createdAt: 1700000011,
     });
     expect(editTpl.kind).toBe(NOSTR_KINDS.GROUP_EDIT_METADATA);
-    expect(hasProtectedTag(editTpl)).toBe(true);
+    expect(hasProtectedTag(editTpl)).toBe(false);
     expect(editTpl.tags).toEqual([
-      ['-'],
       ['h', 'core-devs'],
       ['about', ''],
       ['public'],
@@ -356,8 +367,8 @@ describe('NIP-29 Event Template Builders & NIP-70 Enforcement', () => {
       createdAt: 1700000020,
     });
     expect(putTpl.kind).toBe(NOSTR_KINDS.GROUP_PUT_USER);
-    expect(hasProtectedTag(putTpl)).toBe(true);
-    expect(putTpl.tags).toEqual([['-'], ['h', 'lobby'], ['p', pkBob, 'moderator', 'writer']]);
+    expect(hasProtectedTag(putTpl)).toBe(false);
+    expect(putTpl.tags).toEqual([['h', 'lobby'], ['p', pkBob, 'moderator', 'writer']]);
     expect(putTpl.content).toBe('Welcome aboard');
 
     const parsedPut = parseGroupModerationEvent(mockEvent(putTpl));
@@ -375,8 +386,8 @@ describe('NIP-29 Event Template Builders & NIP-70 Enforcement', () => {
       reason: 'Temp removal',
     });
     expect(kickTpl.kind).toBe(NOSTR_KINDS.GROUP_REMOVE_USER);
-    expect(hasProtectedTag(kickTpl)).toBe(true);
-    expect(kickTpl.tags).toEqual([['-'], ['h', 'lobby'], ['p', pkBob]]);
+    expect(hasProtectedTag(kickTpl)).toBe(false);
+    expect(kickTpl.tags).toEqual([['h', 'lobby'], ['p', pkBob]]);
     expect(parseGroupModerationEvent(mockEvent(kickTpl))).toMatchObject({
       action: 'remove_user',
       targetPubkey: pkBob,
@@ -405,8 +416,8 @@ describe('NIP-29 Event Template Builders & NIP-70 Enforcement', () => {
       reason: 'Off-topic',
     });
     expect(delEvtTpl.kind).toBe(NOSTR_KINDS.GROUP_DELETE_EVENT);
-    expect(hasProtectedTag(delEvtTpl)).toBe(true);
-    expect(delEvtTpl.tags).toEqual([['-'], ['h', 'lobby'], ['e', 'd'.repeat(64)]]);
+    expect(hasProtectedTag(delEvtTpl)).toBe(false);
+    expect(delEvtTpl.tags).toEqual([['h', 'lobby'], ['e', 'd'.repeat(64)]]);
     expect(parseGroupModerationEvent(mockEvent(delEvtTpl))).toMatchObject({
       action: 'delete_event',
       targetEventId: 'd'.repeat(64),
@@ -419,8 +430,8 @@ describe('NIP-29 Event Template Builders & NIP-70 Enforcement', () => {
       reason: 'Archived',
     });
     expect(delGrpTpl.kind).toBe(NOSTR_KINDS.GROUP_DELETE);
-    expect(hasProtectedTag(delGrpTpl)).toBe(true);
-    expect(delGrpTpl.tags).toEqual([['-'], ['h', 'lobby']]);
+    expect(hasProtectedTag(delGrpTpl)).toBe(false);
+    expect(delGrpTpl.tags).toEqual([['h', 'lobby']]);
     expect(parseGroupModerationEvent(mockEvent(delGrpTpl))).toMatchObject({
       action: 'delete_group',
       groupId: 'lobby',
@@ -432,8 +443,8 @@ describe('NIP-29 Event Template Builders & NIP-70 Enforcement', () => {
       code: '  SCRUPLE-2026  ',
     });
     expect(invTpl.kind).toBe(NOSTR_KINDS.GROUP_CREATE_INVITE);
-    expect(hasProtectedTag(invTpl)).toBe(true);
-    expect(invTpl.tags).toEqual([['-'], ['h', 'lobby'], ['code', 'SCRUPLE-2026']]);
+    expect(hasProtectedTag(invTpl)).toBe(false);
+    expect(invTpl.tags).toEqual([['h', 'lobby'], ['code', 'SCRUPLE-2026']]);
     expect(parseGroupModerationEvent(mockEvent(invTpl))).toMatchObject({
       action: 'create_invite',
       groupId: 'lobby',
@@ -449,8 +460,8 @@ describe('NIP-29 Event Template Builders & NIP-70 Enforcement', () => {
       createdAt: 1700000030,
     });
     expect(joinWithCode.kind).toBe(NOSTR_KINDS.GROUP_JOIN_REQUEST);
-    expect(hasProtectedTag(joinWithCode)).toBe(true);
-    expect(joinWithCode.tags).toEqual([['-'], ['h', 'vip-room'], ['code', 'INV-42']]);
+    expect(hasProtectedTag(joinWithCode)).toBe(false);
+    expect(joinWithCode.tags).toEqual([['h', 'vip-room'], ['code', 'INV-42']]);
     expect(joinWithCode.content).toBe('Hi everyone!');
 
     const parsedJoin = parseGroupJoinRequestEvent(mockEvent(joinWithCode, pkBob));
@@ -462,7 +473,7 @@ describe('NIP-29 Event Template Builders & NIP-70 Enforcement', () => {
     });
 
     const joinNoCode = buildGroupJoinRequestTemplate({ groupId: 'open-room' });
-    expect(joinNoCode.tags).toEqual([['-'], ['h', 'open-room']]);
+    expect(joinNoCode.tags).toEqual([['h', 'open-room']]);
     expect(parseGroupJoinRequestEvent(mockEvent(joinNoCode, pkBob))?.code).toBeNull();
 
     const leaveTpl = buildGroupLeaveRequestTemplate({
@@ -471,8 +482,8 @@ describe('NIP-29 Event Template Builders & NIP-70 Enforcement', () => {
       createdAt: 1700000031,
     });
     expect(leaveTpl.kind).toBe(NOSTR_KINDS.GROUP_LEAVE_REQUEST);
-    expect(hasProtectedTag(leaveTpl)).toBe(true);
-    expect(leaveTpl.tags).toEqual([['-'], ['h', 'vip-room']]);
+    expect(hasProtectedTag(leaveTpl)).toBe(false);
+    expect(leaveTpl.tags).toEqual([['h', 'vip-room']]);
     expect(parseGroupLeaveRequestEvent(mockEvent(leaveTpl, pkBob))).toMatchObject({
       groupId: 'vip-room',
       pubkey: pkBob,

@@ -20,6 +20,7 @@ import {
   buildGroupRemoveUserTemplate,
   buildReactionTemplate,
   buildTopicTemplate,
+  hasProtectedTag,
   parseGroupAdminsEvent,
   parseGroupMembersEvent,
   parseGroupMetadataEvent,
@@ -33,14 +34,20 @@ import {
   BANNED_FROM_GROUP_MESSAGE,
   CANNOT_DELETE_MODERATION_EVENT_MESSAGE,
   CANNOT_REMOVE_ADMIN_MESSAGE,
+  EVENT_AUTH_REQUIRED_MESSAGE,
   FORGED_GROUP_METADATA_MESSAGE,
   FORGED_PRESENCE_EVENT_MESSAGE,
   GROUP_ALREADY_EXISTS_MESSAGE,
+  GROUP_ID_INVALID_MESSAGE,
   GROUP_NOT_FOUND_MESSAGE,
   MEMBERSHIP_REQUIRED_MESSAGE,
   MULTIPLE_H_TAGS_MESSAGE,
+  PROTECTED_AUTHOR_MISMATCH_MESSAGE,
+  PROTECTED_AUTHOR_NOT_WHITELISTED_MESSAGE,
+  PROTECTED_TAG_REQUIRED_MESSAGE,
   RELAY_NIP29_SECRET_KEY_KV_KEY,
   SQLiteWhitelistStore,
+  WHITELIST_REQUIRED_MESSAGE,
   startStandaloneRelay,
   verifyEventSignature,
   type StandaloneRelayInstance,
@@ -1778,5 +1785,320 @@ describe('@scruple-talk/relay — NIP-29 Relay-Managed Chatrooms Engine', () => 
     expect(forgedRes[3]).toBe(FORGED_PRESENCE_EVENT_MESSAGE);
 
     await unpaidWs.close();
+  });
+
+  it('skips NIP-70 ["-"] requirement for NIP-29 chatroom events while still enforcing NIP-42 auth, 5,000-grain whitelist, and forum NIP-70', async () => {
+    const admin = createTestUser();
+    const alice = createTestUser();
+    const bob = createTestUser();
+    const unpaid = createTestUser();
+    const inst = await bootRelay({
+      adminPubkeys: [admin.pk],
+      seedPubkeys: [admin.pk, alice.pk, bob.pk],
+    });
+
+    const adminWs = await connectAndAuth(inst, admin);
+    const aliceWs = await connectAndAuth(inst, alice);
+    const unpaidWs = await connectAndAuth(inst, unpaid);
+    const { client: unauthedWs } = await WsTestClient.connect(inst.url);
+    openClients.push(unauthedWs);
+
+    const now = Math.floor(Date.now() / 1000);
+
+    // 1. Admin creates, edits, invites, manages users, deletes message, and deletes room WITHOUT ["-"]
+    const createNoDash = admin.sign({
+      kind: NOSTR_KINDS.GROUP_CREATE,
+      created_at: now,
+      tags: [['h', 'spec-room'], ['name', 'Spec Room']],
+      content: '',
+    });
+    expect(hasProtectedTag(createNoDash)).toBe(false);
+    expect((await adminWs.publish(createNoDash))[2]).toBe(true);
+
+    // Relay-signed 39000–39003 also omit ["-"]
+    const relayMeta = await adminWs.query('check-meta-no-dash', {
+      kinds: [39000, 39001, 39002, 39003],
+      '#d': ['spec-room'],
+    });
+    expect(relayMeta).toHaveLength(4);
+    for (const ev of relayMeta) {
+      expect(hasProtectedTag(ev)).toBe(false);
+    }
+
+    const editNoDash = admin.sign({
+      kind: NOSTR_KINDS.GROUP_EDIT_METADATA,
+      created_at: now,
+      tags: [['h', 'spec-room'], ['about', 'Pure NIP-29']],
+      content: '',
+    });
+    expect((await adminWs.publish(editNoDash))[2]).toBe(true);
+
+    const inviteNoDash = admin.sign({
+      kind: NOSTR_KINDS.GROUP_CREATE_INVITE,
+      created_at: now,
+      tags: [['h', 'spec-room'], ['code', 'OPEN-SPEC']],
+      content: '',
+    });
+    expect((await adminWs.publish(inviteNoDash))[2]).toBe(true);
+
+    // 2. Unauthenticated connection CANNOT publish unprotected NIP-29 events
+    const unauthedJoin = alice.sign({
+      kind: NOSTR_KINDS.GROUP_JOIN_REQUEST,
+      created_at: now,
+      tags: [['h', 'spec-room']],
+      content: '',
+    });
+    const unauthedRes = await unauthedWs.publish(unauthedJoin);
+    expect(unauthedRes[2]).toBe(false);
+    expect(unauthedRes[3]).toBe(EVENT_AUTH_REQUIRED_MESSAGE);
+
+    // 3. Authenticated but unpaid (non-whitelisted) user CANNOT publish unprotected NIP-29 events
+    for (const unpaidEvent of [
+      unpaid.sign({
+        kind: NOSTR_KINDS.GROUP_JOIN_REQUEST,
+        created_at: now,
+        tags: [['h', 'spec-room']],
+        content: '',
+      }),
+      unpaid.sign({
+        kind: NOSTR_KINDS.GROUP_CHAT_MESSAGE,
+        created_at: now,
+        tags: [['h', 'spec-room']],
+        content: 'Unpaid chat message',
+      }),
+      unpaid.sign({
+        kind: NOSTR_KINDS.REACTION,
+        created_at: now,
+        tags: [['h', 'spec-room'], ['e', createNoDash.id]],
+        content: '🔥',
+      }),
+      unpaid.sign({
+        kind: NOSTR_KINDS.GROUP_CREATE,
+        created_at: now,
+        tags: [['h', 'unpaid-room']],
+        content: '',
+      }),
+    ]) {
+      const unpaidRes = await unpaidWs.publish(unpaidEvent);
+      expect(unpaidRes[2]).toBe(false);
+      expect(unpaidRes[3]).toBe(WHITELIST_REQUIRED_MESSAGE);
+    }
+
+    // 4. Paid + authed Alice joins, sends kind:9 (without AND with ["-"]), reacts (kind:7 with h), and deletes own kind:9 & kind:7 via kind:5 without ["-"]
+    const aliceJoin = alice.sign({
+      kind: NOSTR_KINDS.GROUP_JOIN_REQUEST,
+      created_at: now,
+      tags: [['h', 'spec-room']],
+      content: '',
+    });
+    expect((await aliceWs.publish(aliceJoin))[2]).toBe(true);
+
+    const aliceMsgNoDash = alice.sign({
+      kind: NOSTR_KINDS.GROUP_CHAT_MESSAGE,
+      created_at: now,
+      tags: [['h', 'spec-room']],
+      content: 'Hello from standard NIP-29 client!',
+    });
+    expect(hasProtectedTag(aliceMsgNoDash)).toBe(false);
+    expect((await aliceWs.publish(aliceMsgNoDash))[2]).toBe(true);
+
+    // Backward compatibility: NIP-29 event WITH ["-"] is also still accepted
+    const aliceMsgWithDash = alice.sign({
+      kind: NOSTR_KINDS.GROUP_CHAT_MESSAGE,
+      created_at: now,
+      tags: [['-'], ['h', 'spec-room']],
+      content: 'Hello with legacy dash tag!',
+    });
+    expect((await aliceWs.publish(aliceMsgWithDash))[2]).toBe(true);
+
+    const aliceReactNoDash = alice.sign({
+      kind: NOSTR_KINDS.REACTION,
+      created_at: now,
+      tags: [['h', 'spec-room'], ['e', aliceMsgNoDash.id], ['p', alice.pk], ['k', '9']],
+      content: '⚡',
+    });
+    expect((await aliceWs.publish(aliceReactNoDash))[2]).toBe(true);
+
+    // Alice deletes her own group reaction and chat message via NIP-09 kind:5 WITHOUT ["-"]
+    const delReactNoDash = alice.sign({
+      kind: NOSTR_KINDS.DELETION,
+      created_at: now,
+      tags: [['e', aliceReactNoDash.id], ['k', '7']],
+      content: '',
+    });
+    expect((await aliceWs.publish(delReactNoDash))[2]).toBe(true);
+
+    const delMsgNoDash = alice.sign({
+      kind: NOSTR_KINDS.DELETION,
+      created_at: now,
+      tags: [['e', aliceMsgNoDash.id]],
+      content: '',
+    });
+    expect((await aliceWs.publish(delMsgNoDash))[2]).toBe(true);
+
+    expect(
+      await aliceWs.query('verify-deleted', { ids: [aliceMsgNoDash.id, aliceReactNoDash.id] }),
+    ).toEqual([]);
+
+    // 5. Author impersonation & multi-auth unpaid author STILL rejected on unprotected NIP-29 events
+    const bobMsgNoDash = bob.sign({
+      kind: NOSTR_KINDS.GROUP_CHAT_MESSAGE,
+      created_at: now,
+      tags: [['h', 'spec-room']],
+      content: 'Bob authored this',
+    });
+    const impersonationRes = await aliceWs.publish(bobMsgNoDash);
+    expect(impersonationRes[2]).toBe(false);
+    expect(impersonationRes[3]).toBe(PROTECTED_AUTHOR_MISMATCH_MESSAGE);
+
+    // Multi-auth edge case: Alice's connection also authenticates unpaid user, then tries publishing unpaid's kind:9
+    const { client: dualWs, challenge: dualChallenge } = await WsTestClient.connect(inst.url);
+    openClients.push(dualWs);
+    expect((await dualWs.authenticate(alice, inst.url, dualChallenge))[2]).toBe(true);
+    expect((await dualWs.authenticate(unpaid, inst.url, dualChallenge))[2]).toBe(true);
+    const unpaidOnDual = unpaid.sign({
+      kind: NOSTR_KINDS.GROUP_CHAT_MESSAGE,
+      created_at: now,
+      tags: [['h', 'spec-room']],
+      content: 'Sneaking unpaid author on dual-authed socket',
+    });
+    const dualRes = await dualWs.publish(unpaidOnDual);
+    expect(dualRes[2]).toBe(false);
+    expect(dualRes[3]).toBe(PROTECTED_AUTHOR_NOT_WHITELISTED_MESSAGE);
+
+    // Non-admin Alice still blocked on unprotected moderation
+    const nonAdminModNoDash = alice.sign({
+      kind: NOSTR_KINDS.GROUP_CREATE,
+      created_at: now,
+      tags: [['h', 'rogue-room']],
+      content: '',
+    });
+    const nonAdminRes = await aliceWs.publish(nonAdminModNoDash);
+    expect(nonAdminRes[2]).toBe(false);
+    expect(nonAdminRes[3]).toBe(ADMIN_ONLY_MODERATION_MESSAGE);
+
+    // 6. Non-chatroom forum events STILL strictly require NIP-70 ["-"]
+    const forumTopicNoDash = alice.sign({
+      kind: NOSTR_KINDS.FORUM_TOPIC,
+      created_at: now,
+      tags: [['title', 'Unprotected topic'], ['t', 'general-discussion']],
+      content: 'Must fail without dash',
+    });
+    const forumTopicRes = await aliceWs.publish(forumTopicNoDash);
+    expect(forumTopicRes[2]).toBe(false);
+    expect(forumTopicRes[3]).toBe(PROTECTED_TAG_REQUIRED_MESSAGE);
+
+    const forumReplyNoDash = alice.sign({
+      kind: NOSTR_KINDS.FORUM_REPLY,
+      created_at: now,
+      tags: [['h', 'spec-room']], // even attaching an h tag cannot bypass NIP-70 for kind 1111
+      content: 'Must fail without dash',
+    });
+    const forumReplyRes = await aliceWs.publish(forumReplyNoDash);
+    expect(forumReplyRes[2]).toBe(false);
+    expect(forumReplyRes[3]).toBe(PROTECTED_TAG_REQUIRED_MESSAGE);
+
+    const forumReactionNoDash = alice.sign({
+      kind: NOSTR_KINDS.REACTION,
+      created_at: now,
+      tags: [['e', 'a'.repeat(64)], ['k', '11']],
+      content: '👍',
+    });
+    const forumReactRes = await aliceWs.publish(forumReactionNoDash);
+    expect(forumReactRes[2]).toBe(false);
+    expect(forumReactRes[3]).toBe(PROTECTED_TAG_REQUIRED_MESSAGE);
+
+    // Bogus h tag on kind:7 without ["-"] cannot sneak into relay (rejected by NIP-29)
+    const bogusHReact = alice.sign({
+      kind: NOSTR_KINDS.REACTION,
+      created_at: now,
+      tags: [['h', ''], ['e', 'a'.repeat(64)]],
+      content: '👍',
+    });
+    const bogusHRes = await aliceWs.publish(bogusHReact);
+    expect(bogusHRes[2]).toBe(false);
+    expect(bogusHRes[3]).toBe(GROUP_ID_INVALID_MESSAGE);
+
+    // Unprotected kind:5 targeting a real forum topic (even with spoofed ["h", "spec-room"] and bundled chat msg) is rejected
+    const realForumTopic = alice.sign(
+      buildTopicTemplate({
+        title: 'Protected forum post',
+        categorySlug: 'general-discussion',
+        content: 'Protected body',
+      }),
+    );
+    expect((await aliceWs.publish(realForumTopic))[2]).toBe(true);
+
+    const spoofedForumDel = alice.sign({
+      kind: NOSTR_KINDS.DELETION,
+      created_at: now,
+      tags: [['h', 'spec-room'], ['e', aliceMsgWithDash.id], ['e', realForumTopic.id]],
+      content: '',
+    });
+    const spoofedDelRes = await aliceWs.publish(spoofedForumDel);
+    expect(spoofedDelRes[2]).toBe(false);
+    expect(spoofedDelRes[3]).toBe(PROTECTED_TAG_REQUIRED_MESSAGE);
+
+    // 7. Remaining unprotected NIP-29 admin & member lifecycle kinds (9000, 9005, 9001, 9022, 9008) succeed
+    expect(
+      (
+        await adminWs.publish(
+          admin.sign({
+            kind: NOSTR_KINDS.GROUP_PUT_USER,
+            created_at: now,
+            tags: [['h', 'spec-room'], ['p', bob.pk]],
+            content: '',
+          }),
+        )
+      )[2],
+    ).toBe(true);
+    expect(
+      (
+        await adminWs.publish(
+          admin.sign({
+            kind: NOSTR_KINDS.GROUP_DELETE_EVENT,
+            created_at: now,
+            tags: [['h', 'spec-room'], ['e', aliceMsgWithDash.id]],
+            content: '',
+          }),
+        )
+      )[2],
+    ).toBe(true);
+    expect(
+      (
+        await adminWs.publish(
+          admin.sign({
+            kind: NOSTR_KINDS.GROUP_REMOVE_USER,
+            created_at: now,
+            tags: [['h', 'spec-room'], ['p', bob.pk]],
+            content: '',
+          }),
+        )
+      )[2],
+    ).toBe(true);
+    expect(
+      (
+        await aliceWs.publish(
+          alice.sign({
+            kind: NOSTR_KINDS.GROUP_LEAVE_REQUEST,
+            created_at: now,
+            tags: [['h', 'spec-room']],
+            content: '',
+          }),
+        )
+      )[2],
+    ).toBe(true);
+    expect(
+      (
+        await adminWs.publish(
+          admin.sign({
+            kind: NOSTR_KINDS.GROUP_DELETE,
+            created_at: now,
+            tags: [['h', 'spec-room']],
+            content: '',
+          }),
+        )
+      )[2],
+    ).toBe(true);
   });
 });
