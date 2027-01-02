@@ -9,9 +9,26 @@
   gap: 0.28rem;
   width: min(100%, 420px);
   max-width: 100%;
-  flex: 0 1 390px;
+  flex: 0 0 auto;
   min-width: 0;
   margin-left: auto;
+}
+
+.thread-masthead--with-spotlight > .community-spotlight,
+.forum-index-bar--with-spotlight > .community-spotlight {
+  flex: 0 1 420px;
+}
+
+.page-head-right > .community-spotlight {
+  width: 100%;
+  flex: 0 0 auto;
+  margin-left: 0;
+}
+
+.category-head > div:first-child,
+.nostr-masthead > div:first-child {
+  flex: 1 1 280px;
+  min-width: 0;
 }
 
 .spotlight-meta-bar {
@@ -110,7 +127,8 @@
   flex-direction: column;
   align-items: flex-end;
   gap: 0.65rem;
-  flex: 0 1 390px;
+  width: min(100%, 420px);
+  flex: 0 1 420px;
   max-width: 100%;
   min-width: 0;
   margin-left: auto;
