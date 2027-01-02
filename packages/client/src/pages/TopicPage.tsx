@@ -9,6 +9,7 @@ import {
 } from '@scruple-talk/shared';
 import { Avatar } from '../components/Avatar';
 import { AuthorName, ProfileLink } from '../components/AuthorName';
+import { CommunityAdBanner } from '../components/CommunityAdBanner';
 import { ContentRenderer } from '../components/ContentRenderer';
 import {
   collectMissingDmPreviewIds,
@@ -811,23 +812,26 @@ export const TopicPage: React.FC<TopicPageProps> = ({
       </nav>
 
       {/* Thread Masthead */}
-      <header className="thread-masthead">
-        <h1 className="thread-h1">{topic.title}</h1>
-        <ul className="middot-meta">
-          <li>
-            STARTED BY{' '}
-            <AuthorName
-              pubkey={topic.pubkey}
-              profile={topicAuthorProfile}
-              onNavigate={onNavigate}
-            />
-          </li>
-          <li>
-            {replies.length} {replies.length === 1 ? 'REPLY' : 'REPLIES'}
-          </li>
-          <li>{formatRelativeTime(topic.createdAt)}</li>
-          <li style={{ color: 'var(--olive)' }}>NIP-70 PROTECTED</li>
-        </ul>
+      <header className="thread-masthead thread-masthead--with-spotlight">
+        <div className="thread-masthead-main">
+          <h1 className="thread-h1">{topic.title}</h1>
+          <ul className="middot-meta">
+            <li>
+              STARTED BY{' '}
+              <AuthorName
+                pubkey={topic.pubkey}
+                profile={topicAuthorProfile}
+                onNavigate={onNavigate}
+              />
+            </li>
+            <li>
+              {replies.length} {replies.length === 1 ? 'REPLY' : 'REPLIES'}
+            </li>
+            <li>{formatRelativeTime(topic.createdAt)}</li>
+            <li style={{ color: 'var(--olive)' }}>NIP-70 PROTECTED</li>
+          </ul>
+        </div>
+        <CommunityAdBanner onNavigate={onNavigate} />
       </header>
 
       {showMissingTargetNotice && (

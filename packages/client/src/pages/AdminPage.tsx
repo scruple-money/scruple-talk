@@ -502,8 +502,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate, onOpenAuth }) 
             <h1 className="sec-title">Community Project Ads</h1>
           </div>
           <p className="admin-page-sub">
-            Curate rotating community projects displayed in the top-right forum header. Changes go
-            live immediately.
+            Curate rotating community projects displayed to the right of forum page titles. Changes
+            go live immediately.
           </p>
         </div>
 
@@ -650,14 +650,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({ onNavigate, onOpenAuth }) 
       <div className="panel-elevated admin-preview-panel" data-testid="admin-live-preview">
         <div className="admin-preview-head">
           <span className="mono-micro muted">
-            LIVE TOP-RIGHT HEADER PREVIEW{' '}
+            LIVE PAGE HEADER PREVIEW{' '}
             {editingId ? '· EDITING AD' : form.title.trim() ? '· DRAFT' : '· ACTIVE SLOT'}
           </span>
-          <span className="mono-micro muted">492 × 64 px SLOT · PAUSES ON HOVER</span>
+          <span className="mono-micro muted">420 × 64 px SLOT · PAUSES ON HOVER</span>
         </div>
         <div className="admin-preview-stage">
           <div className="admin-preview-chrome">
-            <span className="mono-micro muted">FORUM HEADER STRIP</span>
+            <span className="mono-micro muted">PAGE TITLE · RIGHT SLOT</span>
             <CommunityAdSlot ad={previewAd} preview />
           </div>
         </div>

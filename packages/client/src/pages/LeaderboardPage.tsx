@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { truncateNpub } from '@scruple-talk/shared';
 import { Avatar } from '../components/Avatar';
 import { ProfileLink, profilePath } from '../components/AuthorName';
+import { CommunityAdBanner } from '../components/CommunityAdBanner';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
 import { ChainIcon } from '../components/TraderBadge';
 import { fetchLeaderboard } from '../lib/analytics-client';
@@ -462,12 +463,15 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ onNavigate, on
           </p>
         </div>
 
-        {loading && (
-          <span className="badge badge-gold" data-testid="leaderboard-loading-badge">
-            <span className="status-dot status-dot-gold status-dot-pulse" />
-            LOADING LEDGER…
-          </span>
-        )}
+        <div className="page-head-right">
+          <CommunityAdBanner onNavigate={onNavigate} />
+          {loading && (
+            <span className="badge badge-gold" data-testid="leaderboard-loading-badge">
+              <span className="status-dot status-dot-gold status-dot-pulse" />
+              LOADING LEDGER…
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="panel-elevated">

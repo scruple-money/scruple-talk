@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pickNextAdIndex, type PublicCommunityAdDTO } from '@scruple-talk/shared';
 import { recordAdClick, recordAdImpression } from '../lib/ads-client';
-import { useOptionalAds } from '../state/AdsContext';
+import { useOptionalAds, type AdsContextValue } from '../state/AdsContext';
 import { useAuth } from '../state/AuthContext';
 import { useOptionalChatrooms } from '../state/ChatroomsContext';
 import { useOptionalConfig } from '../state/ConfigContext';
@@ -30,8 +30,10 @@ export interface CommunityAdSlotProps {
 }
 
 /**
- * Pure visual ad unit rendered both in the live top-right forum header strip
- * and inside the `/admin` console WYSIWYG preview.
+ * Pure visual spotlight card rendered both beside page titles across the forum
+ * and inside the `/admin` console WYSIWYG preview. Uses semantic `spotlight-*`
+ * classes and attributes so self-hosted community spotlights are not hidden by
+ * generic ad-blocker cosmetic rules.
  */
 export const CommunityAdSlot: React.FC<CommunityAdSlotProps> = ({
   ad,
@@ -42,7 +44,7 @@ export const CommunityAdSlot: React.FC<CommunityAdSlotProps> = ({
   const isInternal = ad.targetUrl.trim().startsWith('/');
   const hostLabel = formatDestinationHost(ad.targetUrl);
   const badgeText = ad.badge.trim() || 'COMMUNITY';
-  const showBannerLayout = ad.layout === 'banner' && ad.imageUrl.trim().length > 0;
+  const showGraphicLayout = ad.layout === 'banner' && ad.imageUrl.trim().length > 0;
 
   const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (preview) {
@@ -60,46 +62,48 @@ export const CommunityAdSlot: React.FC<CommunityAdSlotProps> = ({
     <a
       href={ad.targetUrl.trim() || '#'}
       target={isInternal ? undefined : '_blank'}
-      rel={isInternal ? undefined : 'noopener noreferrer sponsored'}
-      className={`ad-unit ${showBannerLayout ? 'ad-unit--banner' : 'ad-unit--card'}`}
-      data-testid={preview ? 'ad-unit-preview' : 'header-ad-unit'}
-      data-ad-id={ad.id}
+      rel={isInternal ? undefined : 'noopener noreferrer'}
+      className={`spotlight-card ${
+        showGraphicLayout ? 'spotlight-card--graphic' : 'spotlight-card--editorial'
+      }`}
+      data-testid={preview ? 'spotlight-card-preview' : 'spotlight-card'}
+      data-spotlight-id={ad.id}
       aria-label={`${badgeText}: ${ad.title}${ad.tagline ? ` — ${ad.tagline}` : ''}`}
       onClick={handleClick}
     >
-      {showBannerLayout ? (
+      {showGraphicLayout ? (
         <>
           <img
             src={ad.imageUrl.trim()}
             alt={ad.title}
-            className="ad-unit-banner-img"
+            className="spotlight-graphic-img"
             loading="eager"
           />
-          <span className="ad-unit-banner-chip" aria-hidden="true">
+          <span className="spotlight-graphic-chip" aria-hidden="true">
             {badgeText} {isInternal ? '→' : '↗'}
           </span>
         </>
       ) : (
         <>
           {ad.imageUrl.trim().length > 0 && (
-            <span className="ad-unit-thumb-wrap" aria-hidden="true">
+            <span className="spotlight-thumb-wrap" aria-hidden="true">
               <img
                 src={ad.imageUrl.trim()}
                 alt=""
-                className="ad-unit-thumb"
+                className="spotlight-thumb"
                 loading="eager"
               />
             </span>
           )}
-          <span className="ad-unit-body">
-            <span className="ad-unit-head-row">
-              <span className="ad-unit-badge">{badgeText}</span>
-              <span className="ad-unit-title">{ad.title || 'Untitled Community Project'}</span>
-              <span className="ad-unit-arrow" aria-hidden="true">
+          <span className="spotlight-body">
+            <span className="spotlight-head-row">
+              <span className="spotlight-badge">{badgeText}</span>
+              <span className="spotlight-title">{ad.title || 'Untitled Community Project'}</span>
+              <span className="spotlight-arrow" aria-hidden="true">
                 {isInternal ? '→' : '↗'}
               </span>
             </span>
-            <span className="ad-unit-tagline">
+            <span className="spotlight-tagline">
               {ad.tagline.trim() || hostLabel || 'Community project on Scruple'}
             </span>
           </span>
@@ -111,10 +115,14 @@ export const CommunityAdSlot: React.FC<CommunityAdSlotProps> = ({
 
 export interface CommunityAdBannerProps {
   onNavigate: (path: string) => void;
+  className?: string;
 }
 
-export const CommunityAdBanner: React.FC<CommunityAdBannerProps> = ({ onNavigate }) => {
-  const adsCtx = useOptionalAds();
+const CommunityAdBannerInner: React.FC<{
+  adsCtx: AdsContextValue;
+  onNavigate: (path: string) => void;
+  className?: string;
+}> = ({ adsCtx, onNavigate, className = '' }) => {
   const { pubkey } = useAuth();
   const chatrooms = useOptionalChatrooms();
   const configCtx = useOptionalConfig();
@@ -126,15 +134,12 @@ export const CommunityAdBanner: React.FC<CommunityAdBannerProps> = ({ onNavigate
         configCtx?.config.adminPubkeys?.some((pk) => pk.toLowerCase() === pubkey.toLowerCase()),
     );
 
-  const enabled = adsCtx?.enabled ?? false;
-  const settings = adsCtx?.settings;
-  const ads = adsCtx?.ads ?? [];
+  const { enabled, settings, ads } = adsCtx;
 
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [paused, setPaused] = useState<boolean>(false);
   const lastImpressedRef = useRef<{ id: string; at: number } | null>(null);
 
-  // Pick initial ad when the live list changes
   const adIdsKey = useMemo(() => ads.map((a) => `${a.id}:${a.weight}`).join('|'), [ads]);
 
   useEffect(() => {
@@ -150,7 +155,6 @@ export const CommunityAdBanner: React.FC<CommunityAdBannerProps> = ({ onNavigate
   const activeIndex = ads.length > 0 ? Math.min(currentIndex, ads.length - 1) : -1;
   const currentAd = activeIndex >= 0 ? ads[activeIndex] : null;
 
-  // Record aggregate impression once per ad display cycle (deduped across strict-mode double renders)
   useEffect(() => {
     if (!enabled || !currentAd) return;
     const now = Date.now();
@@ -162,7 +166,6 @@ export const CommunityAdBanner: React.FC<CommunityAdBannerProps> = ({ onNavigate
     recordAdImpression(currentAd.id);
   }, [enabled, currentAd?.id, activeIndex]);
 
-  // Automatic rotation timer (pauses on hover/focus or hidden tab)
   useEffect(() => {
     if (!enabled || ads.length <= 1 || paused) return;
     const intervalSec = Math.max(5, settings?.rotationIntervalSeconds ?? 12);
@@ -191,69 +194,79 @@ export const CommunityAdBanner: React.FC<CommunityAdBannerProps> = ({ onNavigate
   }
 
   return (
-    <section
-      className="header-ad-strip"
-      data-testid="header-ad-strip"
+    <aside
+      className={`community-spotlight ${className}`.trim()}
+      data-testid="community-spotlight"
       aria-label="Community project spotlight"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
     >
-      <div className="container header-ad-strip-inner">
-        <div
-          className="header-ad-cluster"
-          onMouseEnter={() => setPaused(true)}
-          onMouseLeave={() => setPaused(false)}
-          onFocus={() => setPaused(true)}
-          onBlur={() => setPaused(false)}
-        >
-          {(ads.length > 1 || isAdmin) && (
-            <div className="header-ad-meta">
-              <span className="header-ad-kicker">COMMUNITY</span>
-              {ads.length > 1 && (
-                <div className="header-ad-controls" aria-label="Rotate community projects">
-                  <button
-                    type="button"
-                    className="header-ad-nav-btn"
-                    data-testid="header-ad-prev"
-                    aria-label="Previous community project"
-                    onClick={() => handleStep(-1)}
-                  >
-                    ‹
-                  </button>
-                  <span className="header-ad-counter tabular" data-testid="header-ad-counter">
-                    {activeIndex + 1}/{ads.length}
-                  </span>
-                  <button
-                    type="button"
-                    className="header-ad-nav-btn"
-                    data-testid="header-ad-next"
-                    aria-label="Next community project"
-                    onClick={() => handleStep(1)}
-                  >
-                    ›
-                  </button>
-                </div>
-              )}
-              {isAdmin && (
-                <button
-                  type="button"
-                  className="header-ad-manage-btn"
-                  data-testid="header-ad-manage-btn"
-                  title="Manage community ads"
-                  onClick={() => onNavigate('/admin')}
-                >
-                  MANAGE →
-                </button>
-              )}
+      <div className="spotlight-meta-bar">
+        <span className="spotlight-kicker">COMMUNITY SPOTLIGHT</span>
+        <div className="spotlight-meta-right">
+          {ads.length > 1 && (
+            <div className="spotlight-controls" aria-label="Rotate community projects">
+              <button
+                type="button"
+                className="spotlight-nav-btn"
+                data-testid="spotlight-prev"
+                aria-label="Previous community project"
+                onClick={() => handleStep(-1)}
+              >
+                ‹
+              </button>
+              <span className="spotlight-counter tabular" data-testid="spotlight-counter">
+                {activeIndex + 1}/{ads.length}
+              </span>
+              <button
+                type="button"
+                className="spotlight-nav-btn"
+                data-testid="spotlight-next"
+                aria-label="Next community project"
+                onClick={() => handleStep(1)}
+              >
+                ›
+              </button>
             </div>
           )}
-
-          <CommunityAdSlot
-            key={currentAd.id}
-            ad={currentAd}
-            onNavigate={onNavigate}
-            onTrackClick={recordAdClick}
-          />
+          {isAdmin && (
+            <button
+              type="button"
+              className="spotlight-manage-btn"
+              data-testid="spotlight-manage-btn"
+              title="Manage community spotlights"
+              onClick={() => onNavigate('/admin')}
+            >
+              MANAGE →
+            </button>
+          )}
         </div>
       </div>
-    </section>
+
+      <CommunityAdSlot
+        key={currentAd.id}
+        ad={currentAd}
+        onNavigate={onNavigate}
+        onTrackClick={recordAdClick}
+      />
+    </aside>
   );
+};
+
+/**
+ * Inline rotating community project spotlight designed to sit cleanly to the
+ * right of forum page titles (Topics, Boards, Categories, Latest, Leaderboards,
+ * Trade, and Nostr).
+ */
+export const CommunityAdBanner: React.FC<CommunityAdBannerProps> = ({
+  onNavigate,
+  className = '',
+}) => {
+  const adsCtx = useOptionalAds();
+  if (!adsCtx || !adsCtx.enabled || adsCtx.ads.length === 0) {
+    return null;
+  }
+  return <CommunityAdBannerInner adsCtx={adsCtx} onNavigate={onNavigate} className={className} />;
 };

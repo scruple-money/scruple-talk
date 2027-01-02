@@ -779,9 +779,16 @@ export function createCommunityAdsHttpHandler(
       return false;
     }
 
-    const isPublicAdsRoute = pathname === '/api/ads' || pathname.startsWith('/api/ads/');
+    const isPublicAdsRoute =
+      pathname === '/api/ads' ||
+      pathname.startsWith('/api/ads/') ||
+      pathname === '/api/spotlights' ||
+      pathname.startsWith('/api/spotlights/');
     const isAdminAdsRoute =
-      pathname === '/api/admin/ads' || pathname.startsWith('/api/admin/ads/');
+      pathname === '/api/admin/ads' ||
+      pathname.startsWith('/api/admin/ads/') ||
+      pathname === '/api/admin/spotlights' ||
+      pathname.startsWith('/api/admin/spotlights/');
 
     if (!isPublicAdsRoute && !isAdminAdsRoute) {
       return false;
@@ -798,34 +805,39 @@ export function createCommunityAdsHttpHandler(
     }
 
     // -----------------------------------------------------------------------
-    // Public routes: GET /api/ads, POST /api/ads/:id/impression, POST /api/ads/:id/click
+    // Public routes:
+    //   GET  /api/spotlights           (alias: /api/ads)
+    //   POST /api/spotlights/:id/view  (alias: /api/ads/:id/impression)
+    //   POST /api/spotlights/:id/visit (alias: /api/ads/:id/click)
     // -----------------------------------------------------------------------
-    if (pathname === '/api/ads') {
+    if (pathname === '/api/ads' || pathname === '/api/spotlights') {
       if (method !== 'GET') {
-        sendApiError(res, 405, 'method_not_allowed', 'Expected GET /api/ads.');
+        sendApiError(res, 405, 'method_not_allowed', 'Expected GET.');
         return true;
       }
       sendJson(res, 200, store.getPublicResponse(nowSeconds()), 'no-cache');
       return true;
     }
 
-    const trackMatch = /^\/api\/ads\/([^/]+)\/(impression|click)$/.exec(pathname);
+    const trackMatch =
+      /^\/api\/(?:ads|spotlights)\/([^/]+)\/(impression|click|view|visit)$/.exec(pathname);
     if (trackMatch) {
       if (method !== 'POST') {
         sendApiError(res, 405, 'method_not_allowed', 'Expected POST.');
         return true;
       }
       const adId = decodeURIComponent(trackMatch[1]);
-      const action = trackMatch[2];
+      const rawAction = trackMatch[2];
+      const isClick = rawAction === 'click' || rawAction === 'visit';
+      const action = isClick ? 'click' : 'impression';
       const ip = clientIpKey(req);
       const bucketKey = `${action}:${ip}:${adId}`;
-      const allowed =
-        action === 'click'
-          ? allowTrackerHit(bucketKey, 15, 60_000)
-          : allowTrackerHit(bucketKey, 60, 60_000);
+      const allowed = isClick
+        ? allowTrackerHit(bucketKey, 15, 60_000)
+        : allowTrackerHit(bucketKey, 60, 60_000);
 
       if (allowed) {
-        if (action === 'click') {
+        if (isClick) {
           store.recordClick(adId, nowSeconds());
         } else {
           store.recordImpression(adId, nowSeconds());
@@ -839,7 +851,7 @@ export function createCommunityAdsHttpHandler(
     }
 
     // -----------------------------------------------------------------------
-    // Admin-only routes: /api/admin/ads*
+    // Admin-only routes: /api/admin/spotlights* (alias: /api/admin/ads*)
     // -----------------------------------------------------------------------
     if (!isAdminAdsRoute) {
       return false;
@@ -850,8 +862,12 @@ export function createCommunityAdsHttpHandler(
       return true;
     }
 
+    const normalizedAdminPath = pathname.startsWith('/api/admin/spotlights')
+      ? `/api/admin/ads${pathname.slice('/api/admin/spotlights'.length)}`
+      : pathname;
+
     try {
-      if (pathname === '/api/admin/ads') {
+      if (normalizedAdminPath === '/api/admin/ads') {
         if (method === 'GET') {
           sendJson(res, 200, store.getAdminResponse(nowSeconds()));
           return true;
@@ -874,13 +890,13 @@ export function createCommunityAdsHttpHandler(
           sendJson(res, 201, { ad: created });
           return true;
         }
-        sendApiError(res, 405, 'method_not_allowed', 'Expected GET or POST /api/admin/ads.');
+        sendApiError(res, 405, 'method_not_allowed', 'Expected GET or POST.');
         return true;
       }
 
-      if (pathname === '/api/admin/ads/settings') {
+      if (normalizedAdminPath === '/api/admin/ads/settings') {
         if (method !== 'PUT' && method !== 'PATCH') {
-          sendApiError(res, 405, 'method_not_allowed', 'Expected PUT /api/admin/ads/settings.');
+          sendApiError(res, 405, 'method_not_allowed', 'Expected PUT.');
           return true;
         }
         const parsed = await readJsonBody(req, MAX_ADMIN_BODY_BYTES);
@@ -897,9 +913,9 @@ export function createCommunityAdsHttpHandler(
         return true;
       }
 
-      if (pathname === '/api/admin/ads/reorder') {
+      if (normalizedAdminPath === '/api/admin/ads/reorder') {
         if (method !== 'POST' && method !== 'PUT') {
-          sendApiError(res, 405, 'method_not_allowed', 'Expected POST /api/admin/ads/reorder.');
+          sendApiError(res, 405, 'method_not_allowed', 'Expected POST.');
           return true;
         }
         const parsed = await readJsonBody(req, MAX_ADMIN_BODY_BYTES);
@@ -920,7 +936,7 @@ export function createCommunityAdsHttpHandler(
         return true;
       }
 
-      const itemMatch = /^\/api\/admin\/ads\/([^/]+)$/.exec(pathname);
+      const itemMatch = /^\/api\/admin\/ads\/([^/]+)$/.exec(normalizedAdminPath);
       if (itemMatch) {
         const adId = decodeURIComponent(itemMatch[1]);
         if (method === 'PATCH' || method === 'PUT') {

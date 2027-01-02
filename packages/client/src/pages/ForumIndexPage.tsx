@@ -1,6 +1,7 @@
 import React from 'react';
 import { Avatar } from '../components/Avatar';
 import { ProfileLink } from '../components/AuthorName';
+import { CommunityAdBanner } from '../components/CommunityAdBanner';
 import { formatCount, formatRelativeTime } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
 import { useAuth } from '../state/AuthContext';
@@ -129,27 +130,31 @@ export const ForumIndexPage: React.FC<ForumIndexPageProps> = ({
         </div>
       )}
 
-      <div className="forum-index-bar">
-        <div className="sec-head-left">
-          <span className="sec-index">01 / FORUMS</span>
-          <h1 className="sec-title">Boards</h1>
+      <div className="forum-index-bar forum-index-bar--with-spotlight">
+        <div className="forum-index-head-left">
+          <div className="sec-head-left">
+            <span className="sec-index">01 / FORUMS</span>
+            <h1 className="sec-title">Boards</h1>
+          </div>
+
+          {isWhitelistedConnected && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+              <span className="badge badge-olive">
+                <span className="status-dot status-dot-olive" />
+                {indexLoading ? 'SYNCING LEDGER…' : 'NIP-42 CONNECTED'}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onOpenNewTopic()}
+              >
+                NEW TOPIC +
+              </button>
+            </div>
+          )}
         </div>
 
-        {isWhitelistedConnected && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-            <span className="badge badge-olive">
-              <span className="status-dot status-dot-olive" />
-              {indexLoading ? 'SYNCING LEDGER…' : 'NIP-42 CONNECTED'}
-            </span>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => onOpenNewTopic()}
-            >
-              NEW TOPIC +
-            </button>
-          </div>
-        )}
+        <CommunityAdBanner onNavigate={onNavigate} />
       </div>
 
       <div className="panel-elevated">

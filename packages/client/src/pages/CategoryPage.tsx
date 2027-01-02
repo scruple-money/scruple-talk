@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { AuthorName, ProfileLink } from '../components/AuthorName';
+import { CommunityAdBanner } from '../components/CommunityAdBanner';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
 import { TradeSummaryBanner } from '../components/TradeSummaryBanner';
 import { formatCount, formatRelativeTime } from '../lib/format';
@@ -234,20 +235,23 @@ export const CategoryPage: React.FC<CategoryPageProps> = ({
           <p className="category-desc">{category.description}</p>
         </div>
 
-        {isWhitelistedConnected && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
-            <span className="badge badge-olive">
-              <span className="status-dot status-dot-olive" /> NIP-42 CONNECTED
-            </span>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => onOpenNewTopic(category.slug)}
-            >
-              NEW TOPIC +
-            </button>
-          </div>
-        )}
+        <div className="page-head-right">
+          <CommunityAdBanner onNavigate={onNavigate} />
+          {isWhitelistedConnected && (
+            <div className="page-head-actions">
+              <span className="badge badge-olive">
+                <span className="status-dot status-dot-olive" /> NIP-42 CONNECTED
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onOpenNewTopic(category.slug)}
+              >
+                NEW TOPIC +
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {!isWhitelistedConnected ? (

@@ -52,14 +52,14 @@ function extractApiError(
 }
 
 export async function fetchPublicAds(signal?: AbortSignal): Promise<PublicAdsResponse> {
-  const res = await fetch('/api/ads', {
+  const res = await fetch('/api/spotlights', {
     method: 'GET',
     signal,
     headers: { Accept: 'application/json' },
   });
   const data = await parseJsonSafe(res);
   if (!res.ok) {
-    const { code, message } = extractApiError(res.status, data, 'Failed to load community ads.');
+    const { code, message } = extractApiError(res.status, data, 'Failed to load community spotlights.');
     throw new AdminAdsApiError(res.status, code, message);
   }
   return data as PublicAdsResponse;
@@ -67,7 +67,7 @@ export async function fetchPublicAds(signal?: AbortSignal): Promise<PublicAdsRes
 
 export function recordAdImpression(adId: string): void {
   if (!adId || typeof fetch !== 'function') return;
-  const url = `/api/ads/${encodeURIComponent(adId)}/impression`;
+  const url = `/api/spotlights/${encodeURIComponent(adId)}/view`;
   try {
     void fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
   } catch {
@@ -77,7 +77,7 @@ export function recordAdImpression(adId: string): void {
 
 export function recordAdClick(adId: string): void {
   if (!adId) return;
-  const url = `/api/ads/${encodeURIComponent(adId)}/click`;
+  const url = `/api/spotlights/${encodeURIComponent(adId)}/visit`;
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
       if (navigator.sendBeacon(url)) return;
@@ -160,7 +160,7 @@ export function fetchAdminAds(
   pubkey: string,
   signal?: AbortSignal,
 ): Promise<AdminAdsResponse> {
-  return adminRequestJson<AdminAdsResponse>('/api/admin/ads', {
+  return adminRequestJson<AdminAdsResponse>('/api/admin/spotlights', {
     method: 'GET',
     signer,
     pubkey,
@@ -173,7 +173,7 @@ export async function createAdminAd(
   pubkey: string,
   input: CreateCommunityAdRequest,
 ): Promise<AdminCommunityAdDTO> {
-  const res = await adminRequestJson<{ ad: AdminCommunityAdDTO }>('/api/admin/ads', {
+  const res = await adminRequestJson<{ ad: AdminCommunityAdDTO }>('/api/admin/spotlights', {
     method: 'POST',
     body: input,
     signer,
@@ -189,7 +189,7 @@ export async function updateAdminAd(
   patch: UpdateCommunityAdRequest,
 ): Promise<AdminCommunityAdDTO> {
   const res = await adminRequestJson<{ ad: AdminCommunityAdDTO }>(
-    `/api/admin/ads/${encodeURIComponent(id)}`,
+    `/api/admin/spotlights/${encodeURIComponent(id)}`,
     {
       method: 'PATCH',
       body: patch,
@@ -206,7 +206,7 @@ export async function deleteAdminAd(
   id: string,
 ): Promise<void> {
   await adminRequestJson<{ ok: boolean; id: string }>(
-    `/api/admin/ads/${encodeURIComponent(id)}`,
+    `/api/admin/spotlights/${encodeURIComponent(id)}`,
     {
       method: 'DELETE',
       signer,
@@ -221,7 +221,7 @@ export async function updateAdminAdSettings(
   patch: UpdateCommunityAdSettingsRequest,
 ): Promise<CommunityAdSettingsDTO> {
   const res = await adminRequestJson<{ settings: CommunityAdSettingsDTO }>(
-    '/api/admin/ads/settings',
+    '/api/admin/spotlights/settings',
     {
       method: 'PUT',
       body: patch,
@@ -237,11 +237,14 @@ export async function reorderAdminAds(
   pubkey: string,
   orderedIds: string[],
 ): Promise<AdminCommunityAdDTO[]> {
-  const res = await adminRequestJson<{ ads: AdminCommunityAdDTO[] }>('/api/admin/ads/reorder', {
-    method: 'POST',
-    body: { orderedIds },
-    signer,
-    pubkey,
-  });
+  const res = await adminRequestJson<{ ads: AdminCommunityAdDTO[] }>(
+    '/api/admin/spotlights/reorder',
+    {
+      method: 'POST',
+      body: { orderedIds },
+      signer,
+      pubkey,
+    },
+  );
   return res.ads;
 }

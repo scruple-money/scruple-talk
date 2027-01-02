@@ -121,7 +121,7 @@ describe('CommunityAdBanner & AdminPage', () => {
     act(() => {
       root.render(<CommunityAdBanner onNavigate={onNavigate} />);
     });
-    expect(container.querySelector('[data-testid="header-ad-strip"]')).toBeNull();
+    expect(container.querySelector('[data-testid="community-spotlight"]')).toBeNull();
 
     // Populate two active ads (external card + internal banner)
     mockAdsState.ads = [
@@ -154,26 +154,26 @@ describe('CommunityAdBanner & AdminPage', () => {
       root.render(<CommunityAdBanner onNavigate={onNavigate} />);
     });
 
-    const strip = container.querySelector('[data-testid="header-ad-strip"]');
+    const strip = container.querySelector('[data-testid="community-spotlight"]');
     expect(strip).not.toBeNull();
     expect(strip?.textContent).toContain('Scruple Explorer');
-    expect(container.querySelector('[data-testid="header-ad-counter"]')?.textContent).toBe('1/2');
+    expect(container.querySelector('[data-testid="spotlight-counter"]')?.textContent).toBe('1/2');
     // Non-admin does NOT see MANAGE shortcut
-    expect(container.querySelector('[data-testid="header-ad-manage-btn"]')).toBeNull();
-    // Impression beacon fired for ad-1
+    expect(container.querySelector('[data-testid="spotlight-manage-btn"]')).toBeNull();
+    // View beacon fired for ad-1 on ad-blocker-safe /api/spotlights path
     expect(fetchSpy).toHaveBeenCalledWith(
-      '/api/ads/ad-1/impression',
+      '/api/spotlights/ad-1/view',
       expect.objectContaining({ method: 'POST' }),
     );
 
-    // Step to next ad -> renders banner ad-2
+    // Step to next ad -> renders graphic banner ad-2
     act(() => {
-      (container.querySelector('[data-testid="header-ad-next"]') as HTMLButtonElement).click();
+      (container.querySelector('[data-testid="spotlight-next"]') as HTMLButtonElement).click();
     });
-    const unit2 = container.querySelector('[data-testid="header-ad-unit"]') as HTMLAnchorElement;
-    expect(unit2.dataset.adId).toBe('ad-2');
-    expect(unit2.className).toContain('ad-unit--banner');
-    expect(container.querySelector('[data-testid="header-ad-counter"]')?.textContent).toBe('2/2');
+    const unit2 = container.querySelector('[data-testid="spotlight-card"]') as HTMLAnchorElement;
+    expect(unit2.dataset.spotlightId).toBe('ad-2');
+    expect(unit2.className).toContain('spotlight-card--graphic');
+    expect(container.querySelector('[data-testid="spotlight-counter"]')?.textContent).toBe('2/2');
 
     // Clicking internal relative ad navigates via SPA router
     act(() => {
@@ -187,7 +187,7 @@ describe('CommunityAdBanner & AdminPage', () => {
       root.render(<CommunityAdBanner onNavigate={onNavigate} />);
     });
     const manageBtn = container.querySelector(
-      '[data-testid="header-ad-manage-btn"]',
+      '[data-testid="spotlight-manage-btn"]',
     ) as HTMLButtonElement;
     expect(manageBtn).not.toBeNull();
     act(() => {
@@ -258,10 +258,10 @@ describe('CommunityAdBanner & AdminPage', () => {
       const url = typeof input === 'string' ? input : input.toString();
       const method = (init?.method ?? 'GET').toUpperCase();
 
-      if (url === '/api/admin/ads' && method === 'GET') {
+      if (url === '/api/admin/spotlights' && method === 'GET') {
         return new Response(JSON.stringify(buildAdminPayload()), { status: 200 });
       }
-      if (url === '/api/admin/ads' && method === 'POST') {
+      if (url === '/api/admin/spotlights' && method === 'POST') {
         const body = JSON.parse(String(init?.body ?? '{}')) as Partial<AdminCommunityAdDTO>;
         const created: AdminCommunityAdDTO = {
           id: 'created-2',
@@ -286,7 +286,7 @@ describe('CommunityAdBanner & AdminPage', () => {
         serverAds = [...serverAds, created];
         return new Response(JSON.stringify({ ad: created }), { status: 201 });
       }
-      if (url === '/api/admin/ads/existing-1' && method === 'DELETE') {
+      if (url === '/api/admin/spotlights/existing-1' && method === 'DELETE') {
         serverAds = serverAds.filter((a) => a.id !== 'existing-1');
         return new Response(JSON.stringify({ ok: true, id: 'existing-1' }), { status: 200 });
       }
@@ -319,7 +319,7 @@ describe('CommunityAdBanner & AdminPage', () => {
       setInputValue(urlInput, 'https://bridge.scruple.money');
     });
 
-    expect(container.querySelector('[data-testid="ad-unit-preview"]')?.textContent).toContain(
+    expect(container.querySelector('[data-testid="spotlight-card-preview"]')?.textContent).toContain(
       'Scruple Nostr Bridge',
     );
 

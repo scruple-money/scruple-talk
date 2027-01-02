@@ -233,20 +233,27 @@ describe('@scruple-talk/server — Community Project Ads & Admin API', () => {
       startsAt: nowSec + 86_400,
     });
 
-    // Public GET /api/ads exposes ONLY the 2 currently live ads in order [ad1, ad2]
+    // Public GET /api/ads AND /api/spotlights expose ONLY the 2 currently live ads in order [ad1, ad2]
     const pubAfterCreate = (await (await fetch(`${base}/api/ads`)).json()) as PublicAdsResponse;
     expect(pubAfterCreate.ads.map((a) => a.id)).toEqual([ad1.id, ad2.id]);
     expect(pubAfterCreate.ads[0].badge).toBe('EXPLORER');
     expect(pubAfterCreate.ads[1].layout).toBe('banner');
 
-    // Impressions & clicks increment ONLY live ads (paused ad ignored)
+    const spotlightAlias = (await (
+      await fetch(`${base}/api/spotlights`)
+    ).json()) as PublicAdsResponse;
+    expect(spotlightAlias.ads.map((a) => a.id)).toEqual([ad1.id, ad2.id]);
+
+    // Impressions & clicks increment ONLY live ads (via both /api/ads and /api/spotlights aliases; paused ad ignored)
     expect((await fetch(`${base}/api/ads/${ad1.id}/impression`, { method: 'POST' })).status).toBe(
       204,
     );
-    expect((await fetch(`${base}/api/ads/${ad1.id}/impression`, { method: 'POST' })).status).toBe(
+    expect((await fetch(`${base}/api/spotlights/${ad1.id}/view`, { method: 'POST' })).status).toBe(
       204,
     );
-    expect((await fetch(`${base}/api/ads/${ad1.id}/click`, { method: 'POST' })).status).toBe(204);
+    expect((await fetch(`${base}/api/spotlights/${ad1.id}/visit`, { method: 'POST' })).status).toBe(
+      204,
+    );
     expect(
       (await fetch(`${base}/api/ads/${pausedAd.id}/click`, { method: 'POST' })).status,
     ).toBe(204);

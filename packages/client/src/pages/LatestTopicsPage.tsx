@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { AuthorName, ProfileLink } from '../components/AuthorName';
+import { CommunityAdBanner } from '../components/CommunityAdBanner';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
 import { formatCount, formatRelativeTime } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
@@ -192,11 +193,16 @@ export const LatestTopicsPage: React.FC<LatestTopicsPageProps> = ({
             Latest <em>discussions</em>
           </h1>
         </div>
-        {isWhitelistedConnected && (
-          <button type="button" className="btn btn-sm" onClick={onOpenNewTopic}>
-            NEW TOPIC +
-          </button>
-        )}
+        <div className="page-head-right">
+          <CommunityAdBanner onNavigate={onNavigate} />
+          {isWhitelistedConnected && (
+            <div className="page-head-actions">
+              <button type="button" className="btn btn-sm" onClick={onOpenNewTopic}>
+                NEW TOPIC +
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {!isWhitelistedConnected ? (

@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
 import { ChatroomAdminModal } from './components/ChatroomAdminModal';
 import { ChatroomsSidebar } from './components/ChatroomsSidebar';
-import { CommunityAdBanner } from './components/CommunityAdBanner';
 import { CreateChatroomModal } from './components/CreateChatroomModal';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
@@ -103,10 +102,6 @@ const AppShell: React.FC = () => {
         />
 
         <div className="app-content-column">
-          {route.view !== 'admin' && route.view !== 'chat' && (
-            <CommunityAdBanner onNavigate={navigate} />
-          )}
-
           <main id="main-content" className="app-main">
             {route.view === 'index' && (
               <ForumIndexPage

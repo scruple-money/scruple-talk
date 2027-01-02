@@ -12,6 +12,7 @@ import {
 } from '@scruple-talk/shared';
 import { Avatar } from '../components/Avatar';
 import { AuthorName, ProfileLink } from '../components/AuthorName';
+import { CommunityAdBanner } from '../components/CommunityAdBanner';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
 import { ChainIcon, TraderBadge } from '../components/TraderBadge';
 import {
@@ -472,18 +473,21 @@ export const TradePage: React.FC<TradePageProps> = ({
           </p>
         </div>
 
-        <div className="trade-head-actions">
-          <span className="badge badge-olive">
-            <span className="status-dot status-dot-olive" /> NIP-44 PRIVATE WORKBENCH
-          </span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            data-testid="post-order-btn"
-            onClick={openCreateOrder}
-          >
-            POST ORDER +
-          </button>
+        <div className="page-head-right">
+          <CommunityAdBanner onNavigate={onNavigate} />
+          <div className="trade-head-actions">
+            <span className="badge badge-olive">
+              <span className="status-dot status-dot-olive" /> NIP-44 PRIVATE WORKBENCH
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="post-order-btn"
+              onClick={openCreateOrder}
+            >
+              POST ORDER +
+            </button>
+          </div>
         </div>
       </div>
 

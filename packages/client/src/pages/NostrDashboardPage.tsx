@@ -16,6 +16,7 @@ import {
   type NostrTipStatsDTO,
 } from '@scruple-talk/shared';
 import { Avatar } from '../components/Avatar';
+import { CommunityAdBanner } from '../components/CommunityAdBanner';
 import { ImageLightbox } from '../components/ImageLightbox';
 
 function profilePath(pubkey: string): string {
@@ -466,30 +467,33 @@ export const NostrDashboardPage: React.FC<NostrDashboardPageProps> = ({
           </p>
         </div>
 
-        <div className="nostr-masthead-controls">
-          <div className="nostr-telemetry-pill">
-            <span
-              className={`status-dot ${
-                indexerHealth?.sweepInProgress
-                  ? 'status-dot-gold status-dot-pulse'
-                  : 'status-dot-olive'
-              }`}
-            />
-            <span className="mono-micro">
-              {indexerHealth
-                ? `${formatCount(indexerHealth.tipEnabledCount)} TIP-ENABLED · ${formatCount(indexerHealth.monitoredRelayCount)} RELAYS (${formatCount(indexerHealth.liveRelayCount)} LIVE)`
-                : 'LOCAL SQLITE ARCHIVE'}
-            </span>
+        <div className="page-head-right">
+          <CommunityAdBanner onNavigate={onNavigate} />
+          <div className="nostr-masthead-controls">
+            <div className="nostr-telemetry-pill">
+              <span
+                className={`status-dot ${
+                  indexerHealth?.sweepInProgress
+                    ? 'status-dot-gold status-dot-pulse'
+                    : 'status-dot-olive'
+                }`}
+              />
+              <span className="mono-micro">
+                {indexerHealth
+                  ? `${formatCount(indexerHealth.tipEnabledCount)} TIP-ENABLED · ${formatCount(indexerHealth.monitoredRelayCount)} RELAYS (${formatCount(indexerHealth.liveRelayCount)} LIVE)`
+                  : 'LOCAL SQLITE ARCHIVE'}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-subtle btn-sm"
+              disabled={syncBusy}
+              onClick={() => void handleManualSync()}
+              data-testid="nostr-sync-btn"
+            >
+              {syncBusy ? 'SWEEPING…' : '↻ SYNC RELAYS'}
+            </button>
           </div>
-          <button
-            type="button"
-            className="btn btn-subtle btn-sm"
-            disabled={syncBusy}
-            onClick={() => void handleManualSync()}
-            data-testid="nostr-sync-btn"
-          >
-            {syncBusy ? 'SWEEPING…' : '↻ SYNC RELAYS'}
-          </button>
         </div>
       </section>
 
